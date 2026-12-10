@@ -72,3 +72,28 @@ test('all supported legacy Quiet Time boolean encodings preserve the selected mo
   assert.equal(loaded.APPEARANCE_MODE,[true,1,'true','1'].includes(value)?1:2);
  }
 });
+
+test('duplicate successful native receipts do not rewrite durable delivery status',()=>{
+ const r=rig(saved());let writes=0;const setter=r.storage.setItem;
+ r.storage.setItem=(key,value)=>{if(key===display.key)writes++;setter(key,value);};
+ assert.ok(r.controller.reconcile(true));
+ const receipt=frame(r);
+ assert.ok(r.controller.receive(receipt));
+ const afterFirst=writes;
+ for(let i=0;i<20;i++)assert.ok(r.controller.receive(receipt));
+ assert.equal(writes,afterFirst);
+ const rejected=receipt.slice();rejected[2]=1;
+ assert.equal(r.controller.receive(rejected),false);
+ assert.equal(r.controller.status().delivery.applied,false);
+ assert.ok(r.controller.receive(receipt));
+ assert.equal(r.controller.status().delivery.applied,true);
+ assert.equal(writes,afterFirst+2,'a genuine failure and its later success must both persist');
+});
+test('initial display delivery reuses reconciled settings, but a delayed retry rereads shared storage',()=>{
+ const r=rig(saved());let settingsReads=0;const getter=r.storage.getItem;
+ r.storage.getItem=key=>{if(key==='clay-settings')settingsReads++;return getter(key);};
+ assert.ok(r.controller.reconcile(true));assert.equal(r.sent.length,1);assert.equal(settingsReads,2);
+ r.sent[0].failure();r.run();
+ assert.equal(settingsReads,3);assert.equal(r.sent.length,2);
+ assert.deepEqual(frame(r,0),frame(r,1));
+});

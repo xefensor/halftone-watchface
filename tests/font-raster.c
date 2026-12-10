@@ -38,6 +38,40 @@ static int32_t fixed(float value) {
   return (int32_t)(value * FONT_RASTER_ONE + (value < 0 ? -0.5f : 0.5f));
 }
 
+// Slow independent oracle: classify each of the 16 sample centers directly.
+// Cross multiplication needs no rounding and checks both integer-width paths.
+static void assert_sample_coverage(const FontRasterPoint *points,
+    const FontRasterContour *contours, size_t count, int width, int height) {
+  for (int y = 0; y < height; ++y) {
+    for (int x = 0; x < width; ++x) {
+      unsigned hits = 0;
+      for (int dy = 32; dy < 256; dy += 64) {
+        const int32_t sy = y * 256 + dy;
+        for (int dx = 32; dx < 256; dx += 64) {
+          const int32_t sx = x * 256 + dx;
+          bool inside = false;
+          for (size_t j = 0; j < count; ++j) {
+            const FontRasterContour c = contours[j];
+            FontRasterPoint a = points[c.first_point + c.point_count - 1];
+            for (unsigned i = 0; i < c.point_count; ++i) {
+              const FontRasterPoint b = points[c.first_point + i];
+              const FontRasterPoint low = a.y < b.y ? a : b;
+              const FontRasterPoint high = a.y < b.y ? b : a;
+              if (low.y <= sy && sy < high.y &&
+                  (int64_t)(sx - low.x) * (high.y - low.y) >=
+                  (int64_t)(sy - low.y) * (high.x - low.x))
+                inside = !inside;
+              a = b;
+            }
+          }
+          hits += inside;
+        }
+      }
+      assert(image[y][x] == hits);
+    }
+  }
+}
+
 int main(void) {
   // A fractional rectangle has exact quarter-pixel horizontal/half-pixel
   // vertical coverage. Moving it must retain that area rather than snap it.
@@ -95,6 +129,25 @@ int main(void) {
   const FontRasterPoint enormous[] = {{INT32_MIN,0},{0,0},{0,256}};
   const FontRasterContour triangle[] = {{0,3}};
   assert(!draw(enormous, 3, triangle, 1) && row_count == 0);
+
+  // Large clipped sloped edges must take the wide arithmetic path without
+  // changing winding, inclusion at an exact sample, or counter coverage.
+  const FontRasterPoint wide[] = {
+    {-70000,-100000},{150000,-50000},{-7000,160000},{-110000,30000},
+    {32,32},{512,140},{490,804},{32,610}
+  };
+  const FontRasterContour wide_pair[] = {{0,4},{4,4}};
+  assert(draw(wide, 8, wide_pair, 2));
+  assert_sample_coverage(wide, wide_pair, 2, 200, 228);
+  // Include subrows that meet a low vertex exactly and frozen vertical edges.
+  const FontRasterPoint fine[] = {
+    {32,32},{2001,161},{1025,1552},{32,1010},
+    {248,431},{510,435},{510,652},{248,654},
+    {-203,128},{21,160},{18,254}
+  };
+  const FontRasterContour fine_three[] = {{0,4},{4,4},{8,3}};
+  assert(draw(fine, 11, fine_three, 3));
+  assert_sample_coverage(fine, fine_three, 3, 10, 10);
 
   // Exercise every real glyph, including degree/% counters at tiny unit
   // sizes. Supersampled covered area must match the source polygon area.

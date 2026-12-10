@@ -28,7 +28,7 @@ function fixture(settings = {}, locales = {}) {
   const activityProviders=[];
   const deferred=[];
   const contextRefreshes=[], connections=[],activityRefreshes=[],activityConnections=[];
-  const imports=[],storageReads={};
+  const imports=[],storageReads={},storageWrites={};
   const handlers = {}, deliveries = [], clockQueries = [], urls = [], timers = [], activitySourceRequests=[];
   const status = {available:true,configured:0,ready:0,error:'',slots:[]};
   const contextStatus = {available:true,ready:false,error:''};
@@ -102,12 +102,12 @@ function fixture(settings = {}, locales = {}) {
     },
     navigator:{language:locales.phone || 'en-US'},
     localStorage:{getItem:key=>{storageReads[key]=(storageReads[key]||0)+1;return key==='clay-settings'?saved:storage[key] || null;},
-      setItem:(key,value)=>{if(locales.failPreferencesWrite&&key==='halftone-activity-preferences-v1')throw Error('Storage failed');if(key==='clay-settings')saved=value;else storage[key]=value;}},
+      setItem:(key,value)=>{storageWrites[key]=(storageWrites[key]||0)+1;if(locales.failSystemClockWrite&&key==='halftone-system-clock-v1')throw Error('Storage failed');if(locales.failPreferencesWrite&&key==='halftone-activity-preferences-v1')throw Error('Storage failed');if(key==='clay-settings')saved=value;else storage[key]=value;}},
     setTimeout:(fn,delay)=>{const id=++timerId;timers.push({fn,delay,id});return id;},
     clearTimeout:id=>{const at=timers.findIndex(timer=>timer.id===id);if(at>=0)timers.splice(at,1);},
     console:{log:()=>{}}
   });
-  return {imports,storageReads,handlers,deliveries,clockQueries,urls,status,contextStatus,get clay(){return clay;},options,contextOptions,activityOptions,activitySourceRequests,timers,contextRefreshes,connections,activityRefreshes,activityConnections,activityConfigured:()=>activityConfigured,
+  return {imports,storageReads,storageWrites,handlers,deliveries,clockQueries,urls,status,contextStatus,get clay(){return clay;},options,contextOptions,activityOptions,activitySourceRequests,timers,contextRefreshes,connections,activityRefreshes,activityConnections,activityConfigured:()=>activityConfigured,
     refreshes:()=>refreshed,configured:()=>configured,settings:()=>JSON.parse(saved),
     contextConfigured:()=>contextConfigured,storage,activityProviders,activityReprojects:()=>activityReprojects,
     setMusic:card=>{musicActivity=card;},
@@ -600,6 +600,23 @@ test('native system-format replies are cached independently of an explicit clock
   f.handlers.appmessage({payload:{[keys.CLOCK_FORMAT]:24}});f.handlers.showConfiguration();
   assert.equal(metadataItem(f,'halftone-preview-assets').systemFormat,24);
   assert.deepEqual(f.settings(),{CLOCK_FORMAT:24});
+});
+test('repeated native system-format replies avoid writes but a failed change can retry',()=>{
+  const key='halftone-system-clock-v1';
+  const options={storage:{[key]:'24'}};
+  const f=fixture({CLOCK_FORMAT:24},options);
+  const receive=value=>f.handlers.appmessage({payload:{[keys.CLOCK_FORMAT]:value}});
+  for(let i=0;i<100;i++)receive(24);
+  assert.equal(f.storageWrites[key]||0,0,'unchanged persisted format requires no writes');
+  options.failSystemClockWrite=true;receive(12);
+  assert.equal(f.storageWrites[key],1);assert.equal(f.storage[key],'24');
+  options.failSystemClockWrite=false;receive(12);
+  assert.equal(f.storageWrites[key],2);assert.equal(f.storage[key],'12');
+  for(let i=0;i<100;i++)receive(12);
+  assert.equal(f.storageWrites[key],2,'successful write is not replayed');
+  receive(24);
+  assert.equal(f.storageWrites[key],3);assert.equal(f.storage[key],'24');
+  assert.equal(f.options.getSettings().clockFormat,24,'no write to the watchface override');
 });
 test('unknown system-format remains explicit metadata instead of inventing a watch preference',()=>{
   const f=fixture({CLOCK_FORMAT:0});f.handlers.showConfiguration();

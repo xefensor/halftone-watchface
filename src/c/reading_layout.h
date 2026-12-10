@@ -71,6 +71,16 @@ static inline ReadingNumberLayout reading_number_at_in(ReadingNumberInput in,int
   return out;
 }
 
+static inline bool reading_number_pair_at(const ReadingNumberInput in[2],int point,
+    const int widths[2],ReadingNumberLayout out[2]) {
+  bool fits=true;
+  for(unsigned i=0;i<2;++i){
+    out[i]=reading_number_at_in(in[i],point,widths[i]);
+    if(in[i].width_at_100>0&&out[i].overflow)fits=false;
+  }
+  return fits;
+}
+
 /* Choose once before vertical layout and reuse these exact per-slot results
  * when painting. A number and its unit stay on one line whenever they fit
  * at the readable floor. Only truly overlong readings may use a free second
@@ -82,25 +92,26 @@ static inline void reading_number_pair_in(const ReadingNumberInput in[2],int pre
   if(preferred<24)preferred=24;
   preferred&=~1;
   ReadingNumberInput fit[2]={in[0],in[1]};
-  bool preferred_fits=true;
+  fit[0].keep_unit_inline=fit[1].keep_unit_inline=true;
+  if(reading_number_pair_at(fit,preferred,widths,out))return;
+
+  bool can_wrap=false;
   for(unsigned i=0;i<2;++i){
-    fit[i].keep_unit_inline=true;
-    out[i]=reading_number_at_in(fit[i],preferred,widths[i]);
-    if(in[i].width_at_100>0&&out[i].overflow)preferred_fits=false;
-  }
-  if(preferred_fits)return;
-  for(unsigned i=0;i<2;++i){
-    if(in[i].unit_width&&out[i].overflow&&
-        reading_number_at_in(fit[i],READING_NUMBER_MIN,widths[i]).overflow)
-      fit[i].keep_unit_inline=in[i].keep_unit_inline;
-  }
-  for(int point=preferred;point>=READING_NUMBER_MIN;point-=2){
-    bool fits=true;
-    for(unsigned i=0;i<2;++i){
-      out[i]=reading_number_at_in(fit[i],point,widths[i]);
-      if(in[i].width_at_100>0&&out[i].overflow)fits=false;
+    if(in[i].unit_width&&out[i].overflow&&!in[i].keep_unit_inline&&
+        reading_number_at_in(fit[i],READING_NUMBER_MIN,widths[i]).overflow){
+      fit[i].keep_unit_inline=false;can_wrap=true;
     }
-    if(fits)return;
+  }
+  // With the wrap policy fixed, fit can only get easier as point size
+  // decreases. Retain the floor result even if the pair can't both fit.
+  if(!reading_number_pair_at(fit,READING_NUMBER_MIN,widths,out))return;
+  int low=0,high=(preferred-READING_NUMBER_MIN)/2-(can_wrap?0:1);
+  while(low<high){
+    const int mid=low+(high-low+1)/2;
+    ReadingNumberLayout probe[2];
+    if(reading_number_pair_at(fit,READING_NUMBER_MIN+2*mid,widths,probe)){
+      out[0]=probe[0];out[1]=probe[1];low=mid;
+    }else high=mid-1;
   }
 }
 

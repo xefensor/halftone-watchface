@@ -113,7 +113,66 @@ static void real_glyph_units(void) {
       }
 }
 
+static void reference_pair(const ReadingNumberInput in[2],int preferred,
+    const int widths[2],ReadingNumberLayout out[2]) {
+  if(preferred>46)preferred=46;
+  if(preferred<24)preferred=24;
+  preferred&=~1;
+  ReadingNumberInput fit[2]={in[0],in[1]};
+  bool preferred_fits=true;
+  for(unsigned i=0;i<2;++i){
+    fit[i].keep_unit_inline=true;
+    out[i]=reading_number_at_in(fit[i],preferred,widths[i]);
+    if(in[i].width_at_100>0&&out[i].overflow)preferred_fits=false;
+  }
+  if(preferred_fits)return;
+  for(unsigned i=0;i<2;++i){
+    if(in[i].unit_width&&out[i].overflow&&
+        reading_number_at_in(fit[i],READING_NUMBER_MIN,widths[i]).overflow)
+      fit[i].keep_unit_inline=in[i].keep_unit_inline;
+  }
+  for(int point=preferred;point>=READING_NUMBER_MIN;point-=2){
+    bool fits=true;
+    for(unsigned i=0;i<2;++i){
+      out[i]=reading_number_at_in(fit[i],point,widths[i]);
+      if(in[i].width_at_100>0&&out[i].overflow)fits=false;
+    }
+    if(fits)return;
+  }
+}
+
+static unsigned random_value(void) {
+  static unsigned state=4875213u;
+  state=state*1664525u+1013904223u;return state>>8;
+}
+
+static void pair_search_matches_reference(void) {
+  for(unsigned n=0;n<32768;++n){
+    ReadingNumberInput in[2];
+    int widths[2];
+    for(unsigned i=0;i<2;++i){
+      unsigned icon=random_value()%3;
+      in[i]=(ReadingNumberInput){random_value()%11?(random_value()%1800+1)*0.25f:0,
+          random_value()%74,random_value()%21,icon!=0,icon==2,random_value()%2!=0};
+      widths[i]=48+random_value()%52;
+    }
+    const int preferred=20+random_value()%27;
+    ReadingNumberLayout expected[2],actual[2];
+    reference_pair(in,preferred,widths,expected);
+    reading_number_pair_in(in,preferred,widths,actual);
+    for(unsigned i=0;i<2;++i){
+      assert(expected[i].point==actual[i].point);
+      assert(expected[i].number_width==actual[i].number_width);
+      assert(expected[i].width==actual[i].width);
+      assert(expected[i].icon==actual[i].icon);
+      assert(expected[i].unit_below==actual[i].unit_below);
+      assert(expected[i].overflow==actual[i].overflow);
+    }
+  }
+}
+
 int main(void) {
+  pair_search_matches_reference();
   numeric_units();
   real_glyph_units();
   paired();

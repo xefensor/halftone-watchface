@@ -12,7 +12,7 @@
 #include "reading_presentation.h"
 #include "reading_layout.h"
 #include "generated_clock_glyphs.h"
-#include "generated_body_metrics.h"
+#include "body_text_extents.h"
 #include "font_raster.h"
 #include "music_layout.h"
 #include "native_reading.h"
@@ -76,21 +76,13 @@ static const int8_t s_depth_dot_radii[DEPTH_DOT_TRANSITION_STEPS] = {
 };
 
 static int prv_first_grid_point(int start, int origin) {
-  int point = origin;
-  while (point - DOT_SPACING >= start) {
-    point -= DOT_SPACING;
-  }
-  while (point < start) {
-    point += DOT_SPACING;
-  }
-  return point;
+  const int remainder = (origin - start) % DOT_SPACING;
+  return start + (remainder < 0 ? remainder + DOT_SPACING : remainder);
 }
 
 static void prv_draw_horizontal_dot_run(GContext *ctx, int y, int start,
-                                        int end, int radius, int phase,
+                                        int end, int first, int radius, int phase,
                                         int screen_width) {
-  const int origin = screen_width / 2 + phase;
-  const int first = prv_first_grid_point(start, origin);
   const int center = screen_width / 2;
 
   // Build the second half by exact pixel reflection. Even-sized displays have
@@ -107,10 +99,8 @@ static void prv_draw_horizontal_dot_run(GContext *ctx, int y, int start,
 }
 
 static void prv_draw_vertical_dot_run(GContext *ctx, int x, int start,
-                                      int end, int radius, int phase,
-                                      int screen_height) {
-  const int origin = screen_height / 2 + phase;
-  const int first = prv_first_grid_point(start, origin);
+                                        int end, int first, int radius, int phase,
+                                        int screen_height) {
   const int center = screen_height / 2;
 
   for (int y = first; y < center; y += DOT_SPACING) {
@@ -123,18 +113,12 @@ static void prv_draw_vertical_dot_run(GContext *ctx, int x, int start,
   }
 }
 
-static void prv_draw_corner_connector(GContext *ctx, int left, int top,
-                                      int right, int bottom,
-                                      int horizontal_point,
-                                      int vertical_point, int corner_radius,
-                                      int dot_radius,
-                                      bool mirror_x, bool mirror_y) {
-  int horizontal_gap = mirror_x
-      ? right - corner_radius - horizontal_point
-      : horizontal_point - (left + corner_radius);
-  int vertical_gap = mirror_y
-      ? bottom - corner_radius - vertical_point
-      : vertical_point - (top + corner_radius);
+static void prv_draw_corner_connectors(GContext *ctx, int left, int top,
+                                       int right, int bottom,
+                                       int first_horizontal, int first_vertical,
+                                       int corner_radius, int dot_radius) {
+  int horizontal_gap = first_horizontal - (left + corner_radius);
+  int vertical_gap = first_vertical - (top + corner_radius);
 
   if (horizontal_gap < 0) {
     horizontal_gap = 0;
@@ -154,6 +138,11 @@ static void prv_draw_corner_connector(GContext *ctx, int left, int top,
     interval_count = 2;
   }
 
+  // The gaps are each at most a grid step minus one, and the corner arc
+  // never exceeds the outer radius. Fit once, keep the exact paint order.
+  enum { MAX_INTERVALS = ((DOT_OUTER_CORNER_RADIUS * 157 + 50) / 100 +
+                         2 * (DOT_SPACING - 1) + DOT_SPACING / 2) / DOT_SPACING };
+  GPoint offsets[MAX_INTERVALS - 1];
   for (int i = 1; i < interval_count; i++) {
     const int distance =
         (i * total_length + interval_count / 2) / interval_count;
@@ -180,9 +169,17 @@ static void prv_draw_corner_connector(GContext *ctx, int left, int top,
           distance - horizontal_gap - corner_arc_length;
     }
 
-    const int screen_x = mirror_x ? right - x : left + x;
-    const int screen_y = mirror_y ? bottom - y : top + y;
-    graphics_fill_circle(ctx, GPoint(screen_x, screen_y), dot_radius);
+    offsets[i - 1] = GPoint(x, y);
+  }
+  for (int corner = 0; corner < 4; ++corner) {
+    const bool mirror_x = corner == 1 || corner == 2;
+    const bool mirror_y = corner >= 2;
+    for (int i = 0; i < interval_count - 1; ++i) {
+      const GPoint offset = offsets[i];
+      const int x = mirror_x ? right - offset.x : left + offset.x;
+      const int y = mirror_y ? bottom - offset.y : top + offset.y;
+      graphics_fill_circle(ctx, GPoint(x, y), dot_radius);
+    }
   }
 }
 
@@ -205,41 +202,28 @@ static void prv_draw_rounded_dot_ring(GContext *ctx, GRect bounds, int depth,
   const int vertical_origin = bounds.size.h / 2 + phase;
   const int first_horizontal =
       prv_first_grid_point(horizontal_start, horizontal_origin);
-  const int last_horizontal = bounds.size.w - 1 - first_horizontal;
   const int first_vertical =
       prv_first_grid_point(vertical_start, vertical_origin);
-  const int last_vertical = bounds.size.h - 1 - first_vertical;
   // Every side uses the same fixed grid. The middle ring is always exactly a
   // half-step out of phase, so the zig-zag cannot drift or stretch.
   prv_draw_horizontal_dot_run(ctx, top, horizontal_start, horizontal_end,
-                              dot_radius, phase, bounds.size.w);
+                              first_horizontal, dot_radius, phase, bounds.size.w);
   prv_draw_horizontal_dot_run(ctx, bottom, horizontal_start, horizontal_end,
-                              dot_radius, phase, bounds.size.w);
+                              first_horizontal, dot_radius, phase, bounds.size.w);
   prv_draw_vertical_dot_run(ctx, left, vertical_start, vertical_end,
-                            dot_radius, phase, bounds.size.h);
+                            first_vertical, dot_radius, phase, bounds.size.h);
   prv_draw_vertical_dot_run(ctx, right, vertical_start, vertical_end,
-                            dot_radius, phase, bounds.size.h);
+                            first_vertical, dot_radius, phase, bounds.size.h);
 
-  // Each connector is fitted between the actual nearest side dots. This is
-  // essential on the 200 x 228 display, where a mirrored hand-made pattern
-  // otherwise overlaps at one end and leaves a gap at the other.
-  prv_draw_corner_connector(ctx, left, top, right, bottom, first_horizontal,
-                            first_vertical, corner_radius, dot_radius,
-                            false, false);
-  prv_draw_corner_connector(ctx, left, top, right, bottom, last_horizontal,
-                            first_vertical, corner_radius, dot_radius,
-                            true, false);
-  prv_draw_corner_connector(ctx, left, top, right, bottom, last_horizontal,
-                            last_vertical, corner_radius, dot_radius,
-                            true, true);
-  prv_draw_corner_connector(ctx, left, top, right, bottom, first_horizontal,
-                            last_vertical, corner_radius, dot_radius,
-                            false, true);
+  prv_draw_corner_connectors(ctx, left, top, right, bottom, first_horizontal,
+                             first_vertical, corner_radius, dot_radius);
 }
 
 
 static Window *s_window;
 static Layer *s_window_layer, *s_background_layer, *s_context_layer;
+static int16_t s_context_top, s_context_height;
+static bool s_context_geometry_valid;
 #ifdef PBL_ROUND
 
 static Layer *s_border_layer;
@@ -494,14 +478,33 @@ static void prv_draw_bitmap(GContext *ctx, const ComplicationSlot *slot,
 
 
 static int prv_round(float number) { return (int)(number < 0 ? number-0.5f : number+0.5f); }
+static size_t prv_body_index(int preferred) {
+  size_t i=BODY_FONT_COUNT-1;
+  while(i&&s_body_points[i]>preferred)--i;
+  return i;
+}
 static int prv_point(int preferred) {
-  for(size_t i=BODY_FONT_COUNT;i>0;--i) if(s_body_points[i-1]<=preferred) return s_body_points[i-1];
-  return s_body_points[0];
+  return s_body_points[prv_body_index(preferred)];
 }
 static GFont prv_body(int point) {
-  point=prv_point(point);
-  for(size_t i=0;i<BODY_FONT_COUNT;++i) if(s_body_points[i]==point) return s_body_fonts[i];
-  return s_body_fonts[0];
+  const size_t i=prv_body_index(point);
+  if(!s_body_fonts[i]) {
+    // All eight sizes remain available. Load only when this window needs
+    // this size for measurement or drawing, then keep it until unload.
+    s_body_fonts[i]=fonts_load_custom_font(resource_get_handle(s_body_resources[i]));
+    s_body_loaded[i]=s_body_fonts[i]!=NULL;
+    if(!s_body_fonts[i])s_body_fonts[i]=fonts_get_system_font(s_body_points[i]>=20?
+        FONT_KEY_GOTHIC_24_BOLD:FONT_KEY_GOTHIC_14_BOLD);
+  }
+  return s_body_fonts[i];
+}
+static void prv_release_body_fonts(void) {
+  for(size_t i=0;i<BODY_FONT_COUNT;++i) {
+    // The SDK handles a custom-load result containing its own built-in
+    // fallback; never pass our explicit system-font fallback to unload.
+    if(s_body_loaded[i])fonts_unload_custom_font(s_body_fonts[i]);
+    s_body_fonts[i]=NULL;s_body_loaded[i]=false;
+  }
 }
 static GSize prv_measure(const char *text,int point) {
   return graphics_text_layout_get_content_size(text,prv_body(point),GRect(0,0,2048,512),
@@ -784,9 +787,15 @@ static void prv_sync_layers(void) {
   }
   const int bottom=ACTIVITY_EXPANDED_TOP+prv_round((WATCH_ROUND_ELSE(224,208)-ACTIVITY_EXPANDED_TOP)*reveal);
   const int height=bottom>top?bottom-top:0;
-  layer_set_frame(s_context_layer,GRect(0,top,FACE_WIDTH,height));
-  layer_set_bounds(s_context_layer,GRect(0,top-ACTIVITY_EXPANDED_TOP,FACE_WIDTH,height));
-  layer_set_hidden(s_context_layer,height<=0);
+  // An easing/Peek sample may still change ink even when its clipping
+  // rectangle rounds to the same pixels. Repaint, but don't set it twice.
+  if(!s_context_geometry_valid||s_context_top!=top||s_context_height!=height) {
+    layer_set_frame(s_context_layer,GRect(0,top,FACE_WIDTH,height));
+    layer_set_bounds(s_context_layer,GRect(0,top-ACTIVITY_EXPANDED_TOP,FACE_WIDTH,height));
+  }
+  if(!s_context_geometry_valid||(s_context_height<=0)!=(height<=0))
+    layer_set_hidden(s_context_layer,height<=0);
+  s_context_top=top;s_context_height=height;s_context_geometry_valid=true;
   prv_dirty(s_context_layer);
   if(!(s_slide_active&&!s_layout_active))prv_dirty(s_background_layer);
 }
@@ -938,7 +947,7 @@ static void prv_fit_reading_numbers(WatchPose pose) {
   reading_number_pair(input,prv_round(pose.number_size),s_reading_numbers);
 #endif
 }
-static HalftoneView prv_view_once(WatchPose pose,int height) {
+static HalftoneView prv_view_once(WatchPose pose,int height,const MusicTextMetrics dates[4]) {
   prv_fit_reading_numbers(pose);
   int first_height=0,second_ascent=0,second_descent=0;
   bool second_line=false;
@@ -953,7 +962,7 @@ static HalftoneView prv_view_once(WatchPose pose,int height) {
     const bool numeric=value&&reading_parts(text,&parts);
     const unsigned kind=reading_semantic(slot,&parts,numeric);
     reading_caption(slot,kind,i,i18n_get_system_locale(),caption,sizeof(caption));
-    MusicTextMetrics first=prv_music_measure(NULL,text,s_type.secondary);
+    MusicTextMetrics first;
     const char *second=caption;
     bool has_second=caption[0]!=0,overflow=false;
     if(state==READING_VALUE&&(slot->flags&COMPLICATION_FLAG_BITMAP)&&!value) {
@@ -974,8 +983,9 @@ static HalftoneView prv_view_once(WatchPose pose,int height) {
       const ReadingNumberLayout fit=s_reading_numbers[i];overflow=fit.overflow;
       first=fit.overflow?prv_music_measure(NULL,reading_overflow_label(i18n_get_system_locale()),s_type.secondary):
           prv_activity_clock_measure(NULL,text,fit.point);
-    } else if(first.width>READING_WIDTH&&!has_second) {
-      second=text;has_second=true;
+    } else {
+      first=prv_music_measure(NULL,text,s_type.secondary);
+      if(first.width>READING_WIDTH&&!has_second){second=text;has_second=true;}
     }
     /* Overflow can wrap just like a text-only value. Reserve its second
      * line before placing the clock/activity, using the same fit as paint. */
@@ -996,10 +1006,6 @@ static HalftoneView prv_view_once(WatchPose pose,int height) {
   const float width=prv_vector_width(s_time_buffer,point);
   if(width>152)point*=152/width;
   const MusicTextMetrics clock=prv_activity_clock_measure(NULL,s_time_buffer,prv_round(point));
-  MusicTextMetrics dates[4];
-  for(unsigned i=0;i<4;++i)dates[i]=prv_music_measure(NULL,
-      i>=2?s_numeric_date_buffer:s_compact_date_buffer,
-      s_type.date+((i%2==0&&s_large_text_enabled)?2:0));
   int reserve=0;
   const PavCard *card=prv_primary_activity();
   if(card) {
@@ -1007,18 +1013,27 @@ static HalftoneView prv_view_once(WatchPose pose,int height) {
     reserve=prv_round(reserve*watch_context_visibility(pose)*(1-watch_clamp(pose.peek)));
   }
 #ifdef PBL_ROUND
-  for(unsigned i=0;i<4;++i)dates[i]=prv_music_measure(NULL,s_numeric_date_buffer,s_type.date);
   if(pose.date_y<50)pose.date_y=50;
 #endif
   return halftone_supporting_view(pose,height,inset+2,s_text_shadow_enabled?1:0,
       reserve,clock,dates,first_height,second_ascent,second_descent,second_line);
 }
 static HalftoneView prv_view(WatchPose pose,int height) {
-  HalftoneView view=prv_view_once(pose,height);
+  // Date metrics don't change when settling the row geometry.
+  MusicTextMetrics dates[4];
+#ifdef PBL_ROUND
+  dates[0]=dates[1]=dates[2]=dates[3]=prv_music_measure(NULL,s_numeric_date_buffer,s_type.date);
+#else
+  dates[1]=prv_music_measure(NULL,s_compact_date_buffer,s_type.date);
+  dates[3]=prv_music_measure(NULL,s_numeric_date_buffer,s_type.date);
+  dates[0]=s_large_text_enabled?prv_music_measure(NULL,s_compact_date_buffer,s_type.date+2):dates[1];
+  dates[2]=s_large_text_enabled?prv_music_measure(NULL,s_numeric_date_buffer,s_type.date+2):dates[3];
+#endif
+  HalftoneView view=prv_view_once(pose,height,dates);
 #ifdef PBL_ROUND
   /* Widths can change when measured leading moves a row. Refit before paint;
    * both homes still share one final numeric role. */
-  for(unsigned i=0;i<3;++i)view=prv_view_once(view.pose,height);
+  for(unsigned i=0;i<3;++i)view=prv_view_once(view.pose,height,dates);
 #endif
   return view;
 }
@@ -1061,8 +1076,8 @@ static int prv_reading_text(GContext *ctx,const char *text,int center,const Watc
   if(complete&&!lines.complete)return 0;
   for(int i=0;i<lines.count;++i) {
     const char *line=lines.text[i];
-    const int ascent=body_text_ascent(line,s_type.secondary);
-    const int descent=body_text_descent(line,s_type.secondary);
+    const BodyTextExtents ink=body_text_extents(line,s_type.secondary);
+    const int ascent=ink.ascent,descent=ink.descent;
     const int baseline=i?second:prv_round(p->row_y+(ascent-descent)/2.0f);
     if(baseline+descent>prv_reading_height()-2)return 0;
     prv_text(ctx,line,s_type.secondary,center-READING_WIDTH/2,baseline,
@@ -1110,7 +1125,8 @@ static void prv_draw_reading(GContext *ctx,unsigned index,const WatchPose *p) {
       if(layout.icon) {prv_draw_symbol(ctx,slot,prv_round(x+icon_size/2.0f),prv_round(p->row_y),icon_size,kind);x+=icon_size+READING_ICON_GAP;}
       MusicTextMetrics ink=prv_activity_clock_measure(NULL,number,layout.point);
       if(!layout.unit_below&&parts.unit[0]) {
-        const int ascent=body_text_ascent(parts.unit,s_type.secondary),descent=body_text_descent(parts.unit,s_type.secondary);
+        const BodyTextExtents unit_ink=body_text_extents(parts.unit,s_type.secondary);
+        const int ascent=unit_ink.ascent,descent=unit_ink.descent;
         if(ascent>ink.ascent)ink.ascent=ascent;
         if(descent>ink.descent)ink.descent=descent;
       }
@@ -1247,8 +1263,8 @@ static void prv_draw_background(Layer *layer,GContext *ctx) {
 }
 static MusicTextMetrics prv_music_measure(void *context,const char *text,int point) {
   (void)context;point=prv_point(point);
-  return (MusicTextMetrics){prv_measure(text,point).w,body_text_ascent(text,point),
-      body_text_descent(text,point)};
+  const BodyTextExtents ink=body_text_extents(text,point);
+  return (MusicTextMetrics){prv_measure(text,point).w,ink.ascent,ink.descent};
 }
 static void prv_activity_reset(void) {
   s_native->activity_identity[0]=0;
@@ -1347,10 +1363,15 @@ static int prv_footer_point(const char *text) {
  * used below. Optional labels are already bounded by the formatter. */
 static int prv_activity_reserve(const PavCard *card,uint32_t now) {
   char text[ACTIVITY_LINE_BYTES];
-  pav_format_item(card,&card->main,now,s_phone_connected,text,sizeof(text));
-  MusicTextMetrics ink=prv_music_measure(NULL,text,s_type.body);
-  int reserve=(card->main.type==PAV_VALUE||card->main.type==PAV_CLOCK)?26:ink.ascent+ink.descent;
-  ink=prv_music_measure(NULL,"ÁgjČ",s_type.footer);
+  int reserve=26;
+  // Clock and scalar poses always reserve the fixed numeric height; neither
+  // formatting the current value nor measuring body ink affects this result.
+  if(card->main.type!=PAV_VALUE&&card->main.type!=PAV_CLOCK) {
+    pav_format_item(card,&card->main,now,s_phone_connected,text,sizeof(text));
+    const MusicTextMetrics main_ink=prv_music_measure(NULL,text,s_type.body);
+    reserve=main_ink.ascent+main_ink.descent;
+  }
+  const MusicTextMetrics ink=prv_music_measure(NULL,"ÁgjČ",s_type.footer);
   int footer=ink.ascent+ink.descent+4;if(footer<28)footer=28;
   if(card->source_state==PAV_PAUSED&&card->presentation!=PAV_PRESENTATION_MEDIA&&
       card->main.type!=PAV_TEXT&&pav_datum_visible(card,&card->support,now,s_phone_connected)&&
@@ -2091,15 +2112,10 @@ static void prv_window_load(Window *window) {
   (void)screen;(void)root;
 #endif
   const GRect bounds=layer_get_bounds(s_window_layer);
-  for(size_t i=0;i<BODY_FONT_COUNT;++i) {
-    s_body_fonts[i]=fonts_load_custom_font(resource_get_handle(s_body_resources[i]));
-    s_body_loaded[i]=s_body_fonts[i]!=NULL;
-    if(!s_body_fonts[i])s_body_fonts[i]=fonts_get_system_font(s_body_points[i]>=20?
-        FONT_KEY_GOTHIC_24_BOLD:FONT_KEY_GOTHIC_14_BOLD);
-  }
   s_background_layer=layer_create(bounds);
   layer_set_update_proc(s_background_layer,prv_draw_background);
   layer_add_child(s_window_layer,s_background_layer);
+  s_context_geometry_valid=false;
   s_context_layer=layer_create(GRect(0,86,FACE_WIDTH,0));
   layer_set_clips(s_context_layer,true);layer_set_update_proc(s_context_layer,prv_draw_context);
   layer_add_child(s_window_layer,s_context_layer);
@@ -2115,10 +2131,7 @@ static void prv_window_unload(Window *window) {
 #ifdef PBL_ROUND
   layer_destroy(s_border_layer);s_border_layer=NULL;
 #endif
-  for(size_t i=0;i<BODY_FONT_COUNT;++i) {
-    if(s_body_loaded[i])fonts_unload_custom_font(s_body_fonts[i]);
-    s_body_fonts[i]=NULL;s_body_loaded[i]=false;
-  }
+  prv_release_body_fonts();
 }
 /* Keep initialization scratch off the event-loop stack. */
 __attribute__((noinline))

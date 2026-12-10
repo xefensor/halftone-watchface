@@ -140,21 +140,25 @@ layout_again:
     if(secondary){secondary=false;goto layout_again;}if(!dense){dense=true;goto layout_again;}
     if(!required_footer&&!omit_footer){omit_footer=true;goto layout_again;}out->main.count=0;out->secondary=false;return;
   }
-  const int role_height=role[0]?measure(context,role,secondary_point).ascent+
-      measure(context,role,secondary_point).descent+4:0;
-  if(role[0]){out->role_baseline=content_top+measure(context,role,secondary_point).ascent;content_top+=role_height;}
+  if(role[0]){
+    const MusicTextMetrics ink=measure(context,role,secondary_point);
+    out->role_baseline=content_top+ink.ascent;
+    content_top+=ink.ascent+ink.descent+4;
+  }
   int support_height=0;
   if(support[0]) {
     music_wrap(support,support_point,geometry.width,secondary||vector||scalar?1:2,false,measure,context,&out->support);
     support_height=music_line_offsets(&out->support,support_point,measure,context,out->support_baseline)+4;
   }
   int main_limit=limit-support_height-(meter?8:0);
+  // Height and baseline need the same ink metrics; don't rescan the run.
+  const MusicTextMetrics body_ink=(!vector&&!scalar)?
+      measure(context,main,body_point):(MusicTextMetrics){0};
   if(secondary&&out->support.count&&main_limit-content_top<(vector||scalar?26:
-      measure(context,main,body_point).ascent+measure(context,main,body_point).descent)) {
+      body_ink.ascent+body_ink.descent)) {
     secondary=false;goto layout_again;
   }
-  const MusicTextMetrics main_ink=measure(context,main,body_point);
-  const int minimum_main=vector||scalar?18:main_ink.ascent+main_ink.descent;
+  const int minimum_main=vector||scalar?18:body_ink.ascent+body_ink.descent;
   if(main_limit-content_top<minimum_main&&out->support.count&&!dense) {dense=true;goto layout_again;}
   if(main_limit-content_top<minimum_main&&out->support.count>1) {
     music_wrap(support,support_point,geometry.width,1,false,measure,context,&out->support);
@@ -165,21 +169,33 @@ layout_again:
   int main_bottom=content_top;
   if(vector||scalar) {
     const int points[]={64,56,48,40,32,26,20,16,14};
-    MusicTextMetrics value={0};
-    unsigned first=secondary&&top>=ACTIVITY_CONTENT_TOP?1:0;
-    for(unsigned pass=0;pass<2;++pass) {
-      for(unsigned i=first;i<sizeof(points)/sizeof(points[0]);++i) {
-        out->point=points[i];value=scalar_measure(context,main,out->point);
-        if(value.width>0&&value.width<=geometry.width&&value.ascent+value.descent<=main_limit-content_top)break;
+    MusicTextMetrics value={0},without_support={0};
+    int fallback_point=0,compact_width=0;
+    const unsigned first=secondary&&top>=ACTIVITY_CONTENT_TOP?1:0;
+    const int height=main_limit-content_top;
+    const int fallback_height=limit-(meter?8:0)-content_top;
+    bool fits=false;
+    for(unsigned i=first;i<sizeof(points)/sizeof(points[0]);++i) {
+      out->point=points[i];value=scalar_measure(context,main,out->point);
+      if(out->point==32)compact_width=value.width;
+      const int ink_height=value.ascent+value.descent;
+      if(value.width<=0||value.width>geometry.width)continue;
+      if(ink_height<=height){fits=true;break;}
+      // Remember the first size that would fit if the supporting line
+      // yielded. Both passes use the same text and the same metrics.
+      if(out->support.count&&!fallback_point&&ink_height<=fallback_height){
+        fallback_point=out->point;without_support=value;
       }
-      if(value.width>0&&value.width<=geometry.width&&value.ascent+value.descent<=main_limit-content_top)break;
-      if(out->support.count){out->support.count=0;main_limit=limit-(meter?8:0);}
-      else {if(secondary){secondary=false;goto layout_again;}out->main.count=0;out->secondary=false;return;}
     }
-    if(!value.width||value.width>geometry.width||value.ascent+value.descent>main_limit-content_top) {
-      if(secondary){secondary=false;goto layout_again;}out->main.count=0;out->secondary=false;return;
+    if(!fits){
+      if(out->support.count)out->support.count=0;
+      if(!fallback_point){
+        if(secondary){secondary=false;goto layout_again;}out->main.count=0;out->secondary=false;return;
+      }
+      out->point=fallback_point;value=without_support;
     }
-    if(secondary&&out->point<32&&scalar_measure(context,main,32).width<=geometry.width) {
+    // A selected point below 32 means 32 was already probed in this pass.
+    if(secondary&&out->point<32&&compact_width<=geometry.width) {
       secondary=false;goto layout_again;
     }
     watch_layout_copy_utf8(main,out->main.text[0],MUSIC_TEXT_BYTES);
@@ -203,8 +219,8 @@ layout_again:
   }
   if(out->support.count) {
     for(int i=0;i<out->support.count;++i)out->support_baseline[i]+=main_bottom+4;
-    const int last=out->support.count-1;
-    main_bottom=out->support_baseline[last]+measure(context,out->support.text[last],support_point).descent;
+    // support_height includes final line descent and the 4px gap above it.
+    main_bottom+=support_height;
   }
   out->meter=meter&&main_bottom+8<=limit;
   /* Pack the whole primary block above its footer; the optional secondary

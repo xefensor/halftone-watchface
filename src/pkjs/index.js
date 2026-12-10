@@ -260,6 +260,17 @@ Pebble.addEventListener('ready', function() {
   requestContextSession(1,contextBootstrapGeneration);
 });
 var SYSTEM_CLOCK_KEY = 'halftone-system-clock-v1';
+var savedSystemClockFormat;
+function rememberSystemClockFormat(format) {
+  // Requests and their clock-format replies may repeat the same setting.
+  // Cache only successful writes so a storage error never suppresses a retry.
+  if(savedSystemClockFormat===undefined)savedSystemClockFormat=systemClockFormat();
+  if(savedSystemClockFormat===format)return;
+  try {
+    localStorage.setItem(SYSTEM_CLOCK_KEY,String(format));
+    savedSystemClockFormat=format;
+  } catch (ignored) {}
+}
 function systemClockFormat() {
   try {
     var value = JSON.parse(localStorage.getItem(SYSTEM_CLOCK_KEY));
@@ -274,7 +285,7 @@ Pebble.addEventListener('appmessage', function(event) {
   var format = messageValue(event.payload || {}, 'CLOCK_FORMAT');
   if (format === 12 || format === 24) {
     // This is the OS format, not the watchface's saved override.
-    try { localStorage.setItem(SYSTEM_CLOCK_KEY, JSON.stringify(format)); } catch (ignored) {}
+    rememberSystemClockFormat(format);
   }
   retrySavedSettings();
   if (messageValue(event.payload || {}, 'REQUEST_COMPLICATIONS')) { complications.refresh(); }

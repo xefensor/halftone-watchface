@@ -7,9 +7,12 @@
 
 // Preserve fractional vertices through rasterization. Four samples along
 // each axis give 0..16 coverage without a framebuffer or a glyph-sized mask.
-#define FONT_RASTER_ONE 256
-#define FONT_RASTER_SAMPLES 4
-#define FONT_RASTER_COVERAGE 16
+#define FONT_RASTER_BITS 8
+#define FONT_RASTER_SAMPLE_BITS 2
+#define FONT_RASTER_SAMPLE_SHIFT (FONT_RASTER_BITS - FONT_RASTER_SAMPLE_BITS)
+#define FONT_RASTER_ONE (1 << FONT_RASTER_BITS)
+#define FONT_RASTER_SAMPLES (1 << FONT_RASTER_SAMPLE_BITS)
+#define FONT_RASTER_COVERAGE (FONT_RASTER_SAMPLES * FONT_RASTER_SAMPLES)
 #define FONT_RASTER_COORD_LIMIT (1 << 20)
 
 typedef struct { int32_t x, y; } FontRasterPoint;
@@ -24,12 +27,17 @@ typedef struct {
   size_t intersection_capacity;
 } FontRasterScratch;
 
-static int32_t font_raster_floor(int32_t value, int32_t divisor) {
-  return value / divisor - (value % divisor < 0);
+// These inputs are validated Q8 coordinates (possibly minus one subpixel
+// offset). Bias into an unsigned range to round negative positions correctly
+// without signed division, modulo, or implementation-defined right shifts.
+#define FONT_RASTER_DIV_BIAS (2 * FONT_RASTER_COORD_LIMIT)
+static int32_t font_raster_floor(int32_t value, unsigned shift) {
+  return (int32_t)((uint32_t)(value + FONT_RASTER_DIV_BIAS) >> shift) -
+      (FONT_RASTER_DIV_BIAS >> shift);
 }
 
-static int32_t font_raster_ceil(int32_t value, int32_t divisor) {
-  return value / divisor + (value % divisor > 0);
+static int32_t font_raster_ceil(int32_t value, unsigned shift) {
+  return font_raster_floor(value + (1 << shift) - 1, shift);
 }
 
 // The font generator unions overlapping strokes first. Filling every contour
@@ -64,16 +72,19 @@ static bool font_raster_rows(const FontRasterPoint *points, size_t point_count,
     if (points[i].y < min_y) min_y = points[i].y;
     if (points[i].y > max_y) max_y = points[i].y;
   }
-  int first_x = font_raster_floor(min_x, FONT_RASTER_ONE);
-  int end_x = font_raster_ceil(max_x, FONT_RASTER_ONE);
-  int first_y = font_raster_floor(min_y, FONT_RASTER_ONE);
-  int end_y = font_raster_ceil(max_y, FONT_RASTER_ONE);
+  int first_x = font_raster_floor(min_x, FONT_RASTER_BITS);
+  int end_x = font_raster_ceil(max_x, FONT_RASTER_BITS);
+  int first_y = font_raster_floor(min_y, FONT_RASTER_BITS);
+  int end_y = font_raster_ceil(max_y, FONT_RASTER_BITS);
   if (first_x < 0) first_x = 0;
   if (first_y < 0) first_y = 0;
   if (end_x > width) end_x = width;
   if (end_y > height) end_y = height;
   if (first_x >= end_x || first_y >= end_y) return true;
 
+  // Typical glyphs have a narrow enough Q8 span that every interpolation
+  // product fits in signed 32 bits. Keep the wide path for larger inputs.
+  const bool narrow = max_x - min_x <= 46340 && max_y - min_y <= 46340;
   const int sample_step = FONT_RASTER_ONE / FONT_RASTER_SAMPLES;
   const int sample_half = sample_step / 2;
   for (int y = first_y; y < end_y; ++y) {
@@ -94,13 +105,19 @@ static bool font_raster_rows(const FontRasterPoint *points, size_t point_count,
             // must have identical sample coverage when its winding reverses.
             const FontRasterPoint low = a.y < b.y ? a : b;
             const FontRasterPoint high = a.y < b.y ? b : a;
-            const int64_t numerator = (int64_t)(sample_y - low.y) *
-                ((int64_t)high.x - low.x);
-            const int64_t denominator = (int64_t)high.y - low.y;
+            const int32_t dx = high.x - low.x;
+            const int32_t dy = high.y - low.y;
+            const int32_t offset_y = sample_y - low.y;
             // Sample x coordinates are integral Q8. Ceil preserves exact
             // membership in [left,right), including fractional intersections.
-            const int32_t x = low.x + (int32_t)(numerator / denominator +
-                                               (numerator % denominator > 0));
+            int32_t x = low.x;
+            if (narrow) {
+              const int32_t numerator = offset_y * dx;
+              x += numerator / dy + (numerator % dy > 0);
+            } else {
+              const int64_t numerator = (int64_t)offset_y * dx;
+              x += (int32_t)(numerator / dy + (numerator % dy > 0));
+            }
             size_t at = count++;
             while (at && scratch.intersections[at - 1] > x) {
               scratch.intersections[at] = scratch.intersections[at - 1];
@@ -113,11 +130,23 @@ static bool font_raster_rows(const FontRasterPoint *points, size_t point_count,
       }
       if (count % 2) return false;
       for (size_t i = 0; i < count; i += 2) {
-        int first = font_raster_ceil(scratch.intersections[i] - sample_half, sample_step);
-        int end = font_raster_ceil(scratch.intersections[i + 1] - sample_half, sample_step);
+        int first = font_raster_ceil(scratch.intersections[i] - sample_half, FONT_RASTER_SAMPLE_SHIFT);
+        int end = font_raster_ceil(scratch.intersections[i + 1] - sample_half, FONT_RASTER_SAMPLE_SHIFT);
         if (first < first_x * FONT_RASTER_SAMPLES) first = first_x * FONT_RASTER_SAMPLES;
         if (end > end_x * FONT_RASTER_SAMPLES) end = end_x * FONT_RASTER_SAMPLES;
-        for (int at = first; at < end; ++at) ++scratch.coverage[at / FONT_RASTER_SAMPLES];
+        if (first >= end) continue;
+        const int left = first / FONT_RASTER_SAMPLES;
+        const int right = (end - 1) / FONT_RASTER_SAMPLES;
+        if (left == right) {
+          scratch.coverage[left] += end - first;
+        } else {
+          // The two boundary pixels may be partial; the middle pixels
+          // cover every horizontal sample in this subrow.
+          scratch.coverage[left] += (left + 1) * FONT_RASTER_SAMPLES - first;
+          for (int col = left + 1; col < right; ++col)
+            scratch.coverage[col] += FONT_RASTER_SAMPLES;
+          scratch.coverage[right] += end - right * FONT_RASTER_SAMPLES;
+        }
       }
     }
     draw_row(context, y, first_x, end_x, scratch.coverage);

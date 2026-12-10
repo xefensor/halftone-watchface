@@ -23,6 +23,171 @@ def callback(source, name):
 
 
 class NativeLifecycleTests(unittest.TestCase):
+    def test_body_fonts_load_on_first_use_and_release_only_owned_handles(self):
+        source = (ROOT / 'src/c/halftone.c').read_text()
+        names = ['prv_body_index', 'prv_point', 'prv_body', 'prv_release_body_fonts',
+                 'prv_window_load', 'prv_window_unload']
+        functions = '\n'.join(callback(source, name) for name in names)
+        resources = re.search(
+            r'static const uint8_t s_body_resources\[BODY_FONT_COUNT\] = \{[^}]+\};',
+            source).group()
+        points = re.search(r'static const uint8_t s_body_points\[\] = \{[^}]+\};',
+                           source).group()
+        harness = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+#define BODY_FONT_COUNT 8
+#define FACE_WIDTH 200
+#define FONT_KEY_GOTHIC_24_BOLD "24-bold"
+#define FONT_KEY_GOTHIC_14_BOLD "14-bold"
+typedef int *GFont;
+static GFont s_body_fonts[BODY_FONT_COUNT];
+static bool s_body_loaded[BODY_FONT_COUNT];
+enum {
+  RESOURCE_ID_FONT_BODY_14, RESOURCE_ID_FONT_BODY_16, RESOURCE_ID_FONT_BODY_20,
+  RESOURCE_ID_FONT_BODY_22, RESOURCE_ID_FONT_BODY_24, RESOURCE_ID_FONT_BODY_26,
+  RESOURCE_ID_FONT_BODY_28, RESOURCE_ID_FONT_BODY_32
+};
+static int font_handles[BODY_FONT_COUNT], fallback14, fallback24, sdk_fallback;
+static unsigned loads[BODY_FONT_COUNT], frees[BODY_FONT_COUNT], open_handles;
+static unsigned fallback_loads, sdk_fallback_releases;
+static unsigned resource_get_handle(unsigned resource){return resource;}
+static GFont fonts_load_custom_font(unsigned resource){
+  assert(resource<BODY_FONT_COUNT);
+  ++loads[resource];
+  if(resource==RESOURCE_ID_FONT_BODY_32)return NULL;
+  if(resource==RESOURCE_ID_FONT_BODY_28)return &sdk_fallback;
+  ++open_handles;
+  return &font_handles[resource];
+}
+static GFont fonts_get_system_font(const char *key){
+  ++fallback_loads;
+  return !strcmp(key,FONT_KEY_GOTHIC_24_BOLD)?&fallback24:&fallback14;
+}
+static void fonts_unload_custom_font(GFont font){
+  assert(font&&font!=&fallback14&&font!=&fallback24);
+  if(font==&sdk_fallback){++sdk_fallback_releases;return;}
+  assert(font>=font_handles&&font<font_handles+BODY_FONT_COUNT);
+  ++frees[font-font_handles];--open_handles;
+}
+typedef int Window,Layer,GRect;
+typedef struct {void (*will_change)(void),(*change)(void),(*did_change)(void);} UnobstructedAreaHandlers;
+static Layer layer;
+static Layer *s_window_layer,*s_context_layer,*s_background_layer;
+static int s_background_color;
+static bool s_context_geometry_valid;
+#define GRect(...) (0)
+static void prv_sync_gesture(void){}
+static void prv_update_clock(void){}
+static void prv_unobstructed_area_will_change(void){}
+static void prv_unobstructed_area_change(void){}
+static void prv_unobstructed_area_did_change(void){}
+static void prv_draw_background(void){}
+static void prv_draw_context(void){}
+static void prv_cancel_motion(void){}
+static void prv_private_clear(void){}
+static void window_set_background_color(Window *w,int c){(void)w;(void)c;}
+static Layer *window_get_root_layer(Window *w){(void)w;return &layer;}
+static GRect layer_get_bounds(Layer *l){(void)l;return 0;}
+static Layer *layer_create(GRect b){(void)b;return &layer;}
+static void layer_set_update_proc(Layer *l,void (*cb)(void)){(void)l;(void)cb;}
+static void layer_add_child(Layer *p,Layer *c){(void)p;(void)c;}
+static void layer_set_clips(Layer *l,bool c){(void)l;(void)c;}
+static void layer_destroy(Layer *l){(void)l;}
+static void unobstructed_area_service_subscribe(UnobstructedAreaHandlers h,void *c){(void)h;(void)c;}
+static void unobstructed_area_service_unsubscribe(void){}
+'''
+        harness += points + '\n' + resources + '\n' + functions
+        harness += r'''
+int main(void){
+  (void)prv_sync_gesture;(void)s_context_geometry_valid;
+  Window window=0;
+  prv_window_load(&window); // The stub clock exposes setup before first render.
+  assert(!open_handles&&!fallback_loads);
+  for(unsigned i=0;i<BODY_FONT_COUNT;++i)assert(!loads[i]&&!s_body_fonts[i]);
+  assert(prv_point(-1)==14&&prv_point(15)==14&&prv_point(100)==32);
+  for(unsigned i=0;i<100;++i){
+    assert(prv_body(20)==&font_handles[2]);
+    assert(prv_body(19)==&font_handles[1]);
+  }
+  assert(open_handles==2&&loads[1]==1&&loads[2]==1);
+  // Preserve the SDK's own fallback and our explicit NULL/error fallback.
+  assert(prv_body(31)==&sdk_fallback&&prv_body(28)==&sdk_fallback&&loads[6]==1);
+  assert(prv_body(32)==&fallback24&&prv_body(100)==&fallback24&&loads[7]==1);
+  assert(fallback_loads==1&&open_handles==2);
+  prv_window_unload(&window);
+  assert(!open_handles&&frees[1]==1&&frees[2]==1&&sdk_fallback_releases==1);
+  for(unsigned i=0;i<BODY_FONT_COUNT;++i)assert(!s_body_fonts[i]&&!s_body_loaded[i]);
+  prv_window_load(&window);
+  assert(!open_handles&&loads[1]==1);
+  assert(prv_body(16)==&font_handles[1]&&loads[1]==2);
+  prv_window_unload(&window);
+  assert(!open_handles&&frees[1]==2&&sdk_fallback_releases==1);
+}
+'''
+        with tempfile.TemporaryDirectory() as work:
+            source_path = Path(work) / 'body_fonts.c'
+            binary = Path(work) / 'body_fonts'
+            source_path.write_text(harness)
+            subprocess.run([os.environ.get('CC', 'cc'), '-std=c99', '-Wall', '-Wextra',
+                            '-Werror', str(source_path), '-o', str(binary)], check=True)
+            subprocess.run([str(binary)], check=True)
+
+    def test_rectangular_border_preserves_ordered_dots(self):
+        source = (ROOT / 'src/c/halftone.c').read_text()
+        constants = '\n'.join(re.findall(r'^#define DOT_.*$', source, re.M))
+        start = source.index('static int prv_first_grid_point(')
+        stop = source.index('static Window *s_window;', start)
+        harness = r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <math.h>
+#define TRIG_MAX_ANGLE 65536
+#define TRIG_MAX_RATIO 65536
+typedef struct {int16_t x,y;} GPoint;
+#define GPoint(x,y) ((GPoint){(x),(y)})
+typedef struct { struct {int w,h;} size; } GRect;
+typedef struct {int unused;} GContext;
+static uint64_t hash=UINT64_C(14695981039346656037);
+static unsigned trig_calls,draws;
+static int32_t sin_lookup(int32_t angle){
+  ++trig_calls;return (int32_t)round(sin(angle*6.283185307179586/TRIG_MAX_ANGLE)*TRIG_MAX_RATIO);
+}
+static int32_t cos_lookup(int32_t angle){
+  ++trig_calls;return (int32_t)round(cos(angle*6.283185307179586/TRIG_MAX_ANGLE)*TRIG_MAX_RATIO);
+}
+static void graphics_fill_circle(GContext *ctx,GPoint p,int r){
+  (void)ctx;
+  const int values[]={p.x,p.y,r};
+  for(unsigned i=0;i<3;++i){hash^=(uint16_t)values[i];hash*=UINT64_C(1099511628211);}
+  ++draws;
+}
+"""
+        harness += constants + '\n' + source[start:stop] + r"""
+int main(void){
+  const int radii[2][4]={{4,2,1,0},{4,3,2,1}};
+  for(int mode=0;mode<2;++mode)for(int w=200;w<=201;++w)
+    for(int h=0;h<=228;++h)for(int i=0;i<3+mode;++i)
+      prv_draw_rounded_dot_ring(NULL,(GRect){{w,h}},i*7,radii[mode][i],i);
+  printf("%llu %u %u\n",(unsigned long long)hash,trig_calls,draws);
+}
+"""
+        with tempfile.TemporaryDirectory() as work:
+            source_path = Path(work) / 'border.c'
+            binary = Path(work) / 'border'
+            source_path.write_text(harness)
+            subprocess.run([os.environ.get('CC', 'cc'), '-std=c99', '-Wall', '-Wextra',
+                            '-Werror', str(source_path), '-lm', '-o', str(binary)], check=True)
+            result = subprocess.check_output([str(binary)], text=True).split()
+        # Pins the old production draw order/coordinates through both depth
+        # modes and every clipped height, including degenerate Peek bounds.
+        self.assertEqual(result, ['339281672550010789', '18996', '171960'])
+
     def test_native_reads_leave_live_activity_sources_and_expiry_timer_alone(self):
         source = (ROOT / 'src/c/halftone.c').read_text()
         names = ['prv_schedule_context_expiry', 'prv_request_complications',
@@ -172,6 +337,8 @@ typedef struct { Plan activity_plan;char activity_identity[PAV_PROVIDER_BYTES+PA
 static Native storage,*s_native=&storage;
 static Layer background,context,window;
 static Layer *s_background_layer=&background,*s_context_layer=&context,*s_window_layer=&window;
+static int16_t s_context_top, s_context_height;
+static bool s_context_geometry_valid;
 static AppTimer timers[64],*s_motion_timer,*s_activity_timer,*s_presentation_timer,*s_context_timer;
 static bool s_app_focused=true,s_animations_enabled=true,s_panel_transitions=true,s_peek_transition,s_layout_active,s_slide_active,s_pose_ready;
 static WatchPose s_pose,s_pose_from,s_pose_target;
@@ -243,6 +410,9 @@ int main(void){
   assert(dirty_context&&dirty_background&&geometry&&prunes==2);
   assert(s_time_buffer[0]&&s_numeric_date_buffer[0]);
   prv_draw_context(&context,NULL);assert(reports==1&&s_native->activity_plan.cache.drawn);
+  reset_counts();
+  for(unsigned i=0;i<10;++i)prv_sync_layers();
+  assert(!geometry&&dirty_context==10&&dirty_background==10);
   s_native->activity_plan.layout.top=activity_top;
   s_native->activity_plan.cache=(ActivityPlanCache){selected,locale,(uint32_t)now,(uint32_t)now+300,true,true,false,true};
   reset_counts();now+=60;prv_update_clock();assert(dirty_background==1&&!dirty_context&&!geometry);
@@ -446,6 +616,73 @@ int main(void){
                             '-I' + str(ROOT / 'src/c'), str(path), '-o', str(output)], check=True)
             subprocess.run([str(output)], check=True)
 
+
+
+    def test_numeric_activity_reserve_does_not_format_hidden_body_text(self):
+        source = (ROOT / 'src/c/halftone.c').read_text()
+        body = callback(source, 'prv_activity_reserve')
+        harness = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+#define ACTIVITY_LINE_BYTES 128
+enum {PAV_TEXT=1,PAV_VALUE=2,PAV_CLOCK=3,PAV_PAUSED=4,PAV_PRESENTATION_MEDIA=5};
+typedef struct {unsigned type;}PavDatum;
+typedef struct {PavDatum main,support;unsigned source_state,presentation;}PavCard;
+typedef struct {int width,ascent,descent;}MusicTextMetrics;
+typedef struct {int w;}GSize;
+static unsigned formats,body_measures,footer_measures,details;
+static bool s_phone_connected=true;
+static struct {int body,secondary,footer;}s_type={24,18,20};
+static void pav_format_item(const PavCard *card,const PavDatum *datum,uint32_t now,
+  bool connected,char *out,size_t cap){
+  (void)card;(void)datum;(void)now;(void)connected;assert(cap>8);
+  ++formats;strcpy(out,"00:01");
+}
+static MusicTextMetrics prv_music_measure(void *c,const char *text,int point){
+  (void)c;if(point==24){++body_measures;return(MusicTextMetrics){20,8,4};}
+  ++footer_measures;return(MusicTextMetrics){strcmp(text,"ÁgjČ")?100:24,10,5};
+}
+static GSize prv_measure(const char *text,int point){(void)text;(void)point;return(GSize){5};}
+static bool pav_datum_visible(const PavCard *card,const PavDatum *datum,uint32_t now,bool connected){
+  (void)card;(void)now;return connected&&datum->type!=0;
+}
+static bool prv_activity_line(const PavCard *card,const PavDatum *datum,uint32_t now,
+    int width,bool essential,const char *state,const char *qual,char *out,size_t cap){
+  (void)card;(void)datum;(void)now;(void)width;(void)essential;(void)state;(void)qual;
+  assert(cap>4);++details;strcpy(out,"Pace");return true;
+}
+static int prv_footer_point(const char *text){(void)text;return 20;}
+static int i18n_get_system_locale(void){return 0;}
+typedef struct {const char *paused;}ReadingLanguage;
+static const ReadingLanguage *reading_language(int locale){
+  (void)locale;static const ReadingLanguage l={"Paused"};return &l;
+}
+static int body_text_ascent(const char *text,int point){(void)text;(void)point;return 7;}
+static int body_text_descent(const char *text,int point){(void)text;(void)point;return 3;}
+''' + body + r'''
+int main(void){
+  PavCard clock={{PAV_CLOCK},{0},0,0};
+  PavCard value={{PAV_VALUE},{0},0,0};
+  PavCard text={{PAV_TEXT},{PAV_TEXT},0,0};
+  for(unsigned i=0;i<60;++i)assert(prv_activity_reserve(&clock,i)==70);
+  assert(prv_activity_reserve(&value,60)==70);
+  assert(formats==0&&body_measures==0&&footer_measures==61);
+  clock.source_state=PAV_PAUSED;clock.support.type=PAV_VALUE;
+  assert(prv_activity_reserve(&clock,60)==81&&details==1);
+  assert(prv_activity_reserve(&text,60)==70&&formats==1&&body_measures==1);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix='halftone-activity-reserve-') as tmp:
+            path = Path(tmp) / 'reserve.c'
+            path.write_text(harness)
+            output = Path(tmp) / 'reserve'
+            subprocess.run([os.environ.get('CC', 'cc'), '-std=c99', '-Wall', '-Wextra', '-Werror',
+                            str(path), '-o', str(output)], check=True)
+            subprocess.run([str(output)], check=True)
 
     def test_primary_required_detail_wraps_while_unfit_secondary_stays_absent(self):
         source = (ROOT / 'src/c/halftone.c').read_text()
