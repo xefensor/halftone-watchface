@@ -1,16 +1,46 @@
 {
   "package": "pebble-watchface-core",
-  "version": "0.6.0",
+  "version": "0.6.1-dev.2",
   "repository": "https://github.com/xefensor/pebble-lib-core",
-  "artifact": "pebble-watchface-core-0.6.0.tgz",
-  "archive": "pebble-watchface-core-0.6.0.tgz",
-  "sha256": "bfa89e7d8691afcc5b11b504d2587d5aa0d26b4e02097fd3252e003cb3931f0c",
-  "integrity": "sha512-+EqhrCDFmqy0Zdeg2ujckbJBPAd7dQL0PCov8mJmeVtpcbe0B22uvquU4Jy7EwuNXscI2KYS3ExhpJcPG6LDJg==",
+  "artifact": "pebble-watchface-core-0.6.1-dev.2.tgz",
+  "archive": "pebble-watchface-core-0.6.1-dev.2.tgz",
+  "sha256": "3f35e4f35e44aefdd14e7d22fab76504d9ed0356ddd8258698015ad18ae4e41c",
+  "integrity": "sha512-t173DOQdG0C0/Jgis5UPOq2AKn6R++qGIX3nX9fb+BdEpReazr2zb9GIlcyQV0yWaOlf0noqeLuBpaiZb1J5zg==",
   "sdk": "4.44",
   "platforms": [
     "emery",
     "gabbro"
   ],
-  "source_commit": "3a28389333281cd96f7891c409695124f88643c2",
-  "status": "Local SDK 4.44 candidate; source tests and all-target library build passed; not published"
+  "source_commit": "329eb416b8c7fa43f5a817d73cf4a1b35faa8ade",
+  "status": "Local SDK 4.44 review candidate; not published",
+  "source_candidate": {
+    "inputs": {
+      "LICENSE": "d98d3677d07448a915a4ec03e84d888c3e7ead3eaa8b371288705be3d497d40f",
+      "include/complication_data.h": "a35ad39325f0c950a9c131006467e78c5defd182336142215e71f6b01c9e90a4",
+      "include/context_data.h": "a359f202a103d3cf857b2327171357506b68ed4ae20bfd60e05acf8e6954dcb5",
+      "include/core_types.h": "db13f44fa65216227391c9dc15b54b602c6c80fd02789ddaaf9355a8ecc8edd2",
+      "include/pebble-watchface-core.h": "741e7e3a4bbddda460854cbdcbf23216b26a5348e320328dc7831a2cfd81bc3d",
+      "include/readings.h": "28eec2afe1d38ce879704e707e57a2159a220158685eab6c4e26f8cf534bcff5",
+      "package-lock.json": "7d57030cdab4bfcbf94b8482f3d540c66582ee8a1160d76d1862ec9036942cba",
+      "package.json": "d2a30347ac9653f5b7e57b78d15c3b9731ca4c153a7f81dbd43dfb2a7a4b5117",
+      "readings.js": "fd1b94e7de39220054e3ec21f91aeb79e8bd943e9aa541590f4ec00790572717",
+      "scripts/build.py": "212376c3d6193847d9e45fa6d8715c8b384bb1a465bf1e21fdc896993a4ba4b2",
+      "scripts/package-release.py": "04e379e258445ab5dc543f1dfcad0170d34a71e9af7ab964f9f8603a9883cc1b",
+      "scripts/repo_workflow.py": "ebcb19fba53849df2d46a3b543168d8047ed1b11b763f195aa38aaa5747d8219",
+      "src/c/pebble-watchface-core.c": "f6ed1f4ddf9388975abd5cb0fb2d3200b01b0c7a69834e4b635c12a59c2ca25b",
+      "src/c/reading_pair.c": "c90189ec2c4e43e982904075002cb0eb8c61ec6f5c3fda55c3fd0264431b570c",
+      "src/c/readings.c": "010939ee9fe53ca4ea27a0bd23e509a961530fe310304721c1b8dab182d2c2dc",
+      "src/c/readings_impl.h": "bb159adeb224223b1f5ccb32df498aacf3b8455a7645c231184d965bc678e9c6",
+      "src/js/complication-data.js": "5615feb4fc8739754f1cb507fdfb12bf6ba2e57bdb81e87106e66ae343f10b8e",
+      "src/js/complications.js": "c0b55637b620085632135acdb79fb4f9ce72f09cd15a12100dbf393924e09ad9",
+      "src/js/context.js": "61d7e617b28ac2015f7b8af818c394904bee2f17e513c712349ce1ede7d1fbee",
+      "src/js/index.js": "59598460710cf29cf7adb500035f600db0256e3acfe09518eb9bb0c3d8f09996",
+      "src/js/message-queue.js": "8d02583d2dc80a3c4ec0707fd93abab7f023c91b0349776ad658a88769cf2a3c",
+      "src/js/readings.js": "62cea0738b0f950dc4eda68c63e4eb859b6da29d69c78be4b3354053fd6c4252",
+      "wscript": "50e0f1fb6e4076f9119e50743913148d423ad916c37d8dc64e3bf44b1885fdb9"
+    },
+    "artifacts": {
+      "dist.zip": "8c87f2898bc2fd6355c1671a143913749f9b3828f5d40083b7771e7ad97c9f06"
+    }
+  }
 }

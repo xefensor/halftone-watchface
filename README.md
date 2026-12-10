@@ -97,7 +97,7 @@ npm run check:config
 
 Use a Python virtual environment as described in CONTRIBUTING. Outputs belong in
 ignored `build/`; `dist/`, released archives, tags and historical QA remain frozen.
-The app bundles Core 0.6.0, Activities 0.4.5 and UI 0.1.3 snapshots under `vendor/`.
+The app bundles Core 0.6.1-dev.2, Activities 0.4.6-dev.4 and UI 0.1.4-dev.3 snapshots under `vendor/`.
 Those app dependencies are separate from the public standalone library releases.
 [Dependency ownership](docs/SHARED-CORE.md) · [Release maintenance](docs/GITHUB-RELEASES.md).
 

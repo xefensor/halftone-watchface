@@ -11,8 +11,8 @@ The v1.9.0-rc.6 release and its docs/VALIDATION.md evidence remain frozen.
   Keep the two left/right reading homes above activities and native Peek. Small
   measured vertical shifts may keep supporting text clear of the dot border;
   retain Fira shapes, clock sizes, Bigger Text, colours and border design.
-- Core 0.6.0 owns public readings/cache/transport. Activities 0.4.5 owns ACT3
-  sources, roles and private context. UI 0.1.3 supplies utility roles and symbols.
+- Core 0.6.1-dev.2 owns public readings/cache/transport. Activities 0.4.6-dev.3 owns ACT3
+  sources, roles and private context. UI 0.1.4-dev.2 supplies utility roles and symbols.
   Exact archives and provenance live in vendor/. Never fix installed node_modules.
 - Preserve UUID d4dd5046-53be-4624-99e8-46e0b377fe66, the original 31 AppMessage
   key numbers, persistent key ranges, session token and halftone-complications-v1
@@ -31,7 +31,9 @@ The v1.9.0-rc.6 release and its docs/VALIDATION.md evidence remain frozen.
 
 ## Development and release
 
-Run npm test, npm run build, npm run check:artifact and npm run check:config.
+Run npm test, npm run build, npm run check:artifact -- --historical-examples,
+and npm run check:config. The artifact check without that flag still requires
+identity to the frozen renderer; review fresh captures for changed layouts.
 Use Node 22, Python 3.12, a C99 compiler and SDK 4.44 for native builds.
 Ordinary candidates and QA belong in ignored build/. Never overwrite dist/,
 releases/ or historical evidence. Check actual emulator renders for UI changes;

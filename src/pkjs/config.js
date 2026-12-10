@@ -6,13 +6,21 @@ module.exports = [
   {type:'heading',defaultValue:'Halftone'},
   {type:'text',id:'halftone-intro',defaultValue:'Choose colours and what appears on your watch.'},
   {type:'section',items:[
+    {type:'heading',defaultValue:'Layout & colour preview'},
+    {type:'text',id:'halftone-preview',defaultValue:'Layout & colour preview'}
+  ]},
+  {type:'section',items:[
     {type:'heading',defaultValue:'Appearance'},
     {type:'select',messageKey:'TEXT_SIZE',defaultValue:0,label:'Text size',serializeValueAs:'integer',options:[{label:'Follow Pebble',value:0},{label:'Small',value:1},{label:'Medium',value:2},{label:'Large',value:3}]},
-    {type:'select',messageKey:'APPEARANCE_MODE',defaultValue:2,label:'Appearance',serializeValueAs:'integer',options:[{label:'Follow Pebble',value:0},{label:'Follow Quiet Time',value:1},{label:'Manual',value:2}]},
+    {type:'select',messageKey:'CLOCK_FORMAT',defaultValue:0,label:'Time format',serializeValueAs:'integer',options:[
+      {label:'Follow Pebble',value:0},{label:'12-hour time',value:12},{label:'24-hour time',value:24}
+    ]},
+    {type:'select',messageKey:'DATE_FORMAT',defaultValue:0,label:'Date format',serializeValueAs:'integer',options:[
+      {label:'Day–month (31.12.)',value:0},{label:'Month–day (12/31)',value:1}
+    ]},
+    {type:'select',messageKey:'APPEARANCE_MODE',defaultValue:0,label:'Appearance',serializeValueAs:'integer',options:[{label:'Follow Pebble',value:0},{label:'Follow Quiet Time',value:1},{label:'Manual',value:2}]},
     {type:'select',messageKey:'MANUAL_APPEARANCE',defaultValue:0,label:'Manual palette',serializeValueAs:'integer',options:[{label:'Light',value:0},{label:'Dark',value:1}]},
-    {type:'text',id:'halftone-appearance-unavailable',defaultValue:'Follow Pebble appearance is unavailable on this build. It uses your last Light or Dark choice.'},
-    {type:'text',id:'halftone-display-status',defaultValue:'Saved on phone · Pending on watch'},
-    {type:'text',id:'halftone-preview',defaultValue:'Layout & colour preview'},
+    {type:'text',id:'halftone-appearance-unavailable',defaultValue:'Matches the watch theme on supported firmware. Older firmware uses your last Light or Dark choice.'},
     {type:'text',id:'halftone-theme',defaultValue:'Theme'},
     {type:'color',messageKey:'BACKGROUND_COLOR',defaultValue:'0xFF5500',label:'Background color',layout:'COLOR',sunlight:false},
     {type:'color',messageKey:'TEXT_COLOR',defaultValue:'0xFFFFFF',label:'Text color',layout:'COLOR',sunlight:false},
@@ -23,9 +31,6 @@ module.exports = [
     {type:'color',messageKey:'NIGHT_BACKGROUND_COLOR',defaultValue:'0x000000',label:'Night background',layout:'COLOR',sunlight:false},
     {type:'color',messageKey:'NIGHT_TEXT_COLOR',defaultValue:'0xFFFFFF',label:'Night text',layout:'COLOR',sunlight:false},
     {type:'color',messageKey:'NIGHT_ACCENT_COLOR',defaultValue:'0x55AAFF',label:'Night accent',layout:'COLOR',sunlight:false},
-    {type:'select',messageKey:'CLOCK_FORMAT',defaultValue:0,label:'Time format',serializeValueAs:'integer',options:[
-      {label:'Follow Pebble',value:0},{label:'12-hour time',value:12},{label:'24-hour time',value:24}
-    ]},
     {type:'toggle',messageKey:'ANIMATIONS',defaultValue:true,label:'Animations',description:'Short transitions when activities change.'},
     {"type": "toggle", "messageKey": "LARGE_TEXT", "defaultValue": false, "label": "Big text", "description": "Enlarges the clock, date and both complications. Text fits automatically when Timeline Peek, music or notifications need space."},
 {"type": "toggle", "messageKey": "PANEL_TRANSITIONS", "defaultValue": true, "label": "Brief halftone transitions", "description": "Briefly dissolve the lower panel. The clock and border stay still."},
@@ -35,14 +40,14 @@ module.exports = [
     {type:'text',defaultValue:'Language follows your watch.'}
   ]},
   {type:'section',items:[
-    {type:'heading',defaultValue:'Content & priority'},
-    {type:'text',id:'halftone-readings',defaultValue:'Your two readings'},
+    {type:'heading',defaultValue:'Your two readings'},
     {type:'text',id:'halftone-reading-help',defaultValue:'Choose slots 1 and 2 in Pebble → Settings → Complications.'},
-    {type:'heading',defaultValue:"What is an activity?"},
-    {type:'text',defaultValue:"Activities are live updates shown by compatible XOCE apps and watchfaces, such as a countdown, music or a new notification."},
-    {type:'text',defaultValue:"Start a countdown in Timer, then return to Halftone to see the time remaining. Timer still runs the countdown and alarm."},
-    {type:'text',defaultValue:"Turn on activity plugins and show Timer in the activity list below, then save. Create and control your countdowns in Timer on the watch."},
-    {type:'text',defaultValue:"Sharing activities between apps needs plugin support and a connected phone. Timer works on its own without sharing."},
+    {type:'text',id:'halftone-readings',defaultValue:'Your two readings'},
+    {"type":"toggle","messageKey":"SHOW_HOURLY_RAIN","defaultValue":false,"label":"Rain in the next 3 hours","description":"Show hourly rain chances below the readings when the watchface is idle."}
+  ]},
+  {type:'section',items:[
+    {type:'heading',defaultValue:'Activities'},
+    {type:'text',id:'halftone-activity-guide',defaultValue:'What is an activity?'},
     {type:'toggle',messageKey:'SHOW_ACTIVITIES',defaultValue:true,label:'Show activity plugins',description:'Show activities from installed plugins. Music and Notifications have their own switches in the list below.'},
     {type:'text',id:'halftone-activity-order',defaultValue:'Activity priority'},
     {type:'toggle',messageKey:'SHOW_MUSIC',defaultValue:true,label:'Show music while playing'},
@@ -60,6 +65,7 @@ module.exports = [
   ]},
   {type:'section',items:[
     {type:'heading',defaultValue:'Connection & help'},
+    {type:'text',id:'halftone-display-status',defaultValue:'Saved on phone · Pending on watch'},
     {type:'text',id:'halftone-save-status',defaultValue:'Changes apply after you save.'},
     {type:'text',defaultValue:'Status when settings opened. Reopen settings to refresh.'},
     {type:'text',id:'halftone-source-status',defaultValue:'Halftone content: waiting for Pebble'},

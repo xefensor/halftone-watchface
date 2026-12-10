@@ -4,12 +4,12 @@ These contracts describe the published Halftone **1.10.3** implementation for
 Time 2 and Round 2. The package version and release records own current identity;
 older candidate and rc.6 evidence retains its original scope.
 
-The bundled Core **0.6.0** supplies v1–v4 reading decoding, public identity/observation metadata and
+The bundled Core **0.6.1-dev.2** supplies v1–v4 reading decoding, public identity/observation metadata and
 public-only cache handling. Generic receipt leases last at most two hours, shortened
 by original source expiry. Music/notification readings do not survive cache reopening.
 Halftone preserves its legacy cache namespace, persistent ranges and original key numbers.
 
-The bundled Activities **0.4.5** supplies ACT3 source/run identity, primary/secondary selection, clocks,
+The bundled Activities **0.4.6-dev.3** supplies ACT3 source/run identity, primary/secondary selection, clocks,
 Timer/plugin activities and built-in music/notifications. New notifications use an
 original eight-second burst, shortened by earlier expiry; updates do not extend it.
 Start/reconnect requires a confirmed baseline. Private content is transient and clears
@@ -71,6 +71,8 @@ font/clock/dot value while fitting the candidate. Keep that budget explicit when
 adding native code; do not silently change the SDK or omit glyph coverage.
 
 
+Standalone freshness requests keep the reading refresh cadence, without rebinding settled Activity or phone-context sources. Startup, explicit resync, and a missing baseline still request recovery. Native provider updates retain an already armed expiry timer when its earliest deadline is unchanged; minute and focus reconciliation still handle clock changes.
+
 ## Round 2 development layout
 
 Gabbro uses the complete 260×260 physical display. Text and artwork are fitted
@@ -83,6 +85,11 @@ no physical Round 2 or Android result is implied.
 
 Clock raster buffers and activity transition distances use the display dimensions.
 Readings fit one shared numeric size before measuring their supporting lines.
+Numeric complications keep the value and unit on one line in either slot
+when they fit at the supported minimum size. The paired numbers can scale
+down together; an optional icon yields before splitting the value and unit.
+A unit can use a free second line only when inline fitting is impossible;
+otherwise use the localized overflow label, not a cropped or unitless value.
 Activity plans retain their fitted endpoint geometry throughout item motion.
 Peek reads the root window's unobstructed area and keeps the physical circle's
 center fixed. Phone preview frames select the connected watch's display shape;
@@ -91,3 +98,16 @@ an unknown watch exposes the temporary preview-watch selector.
 When the face is running, phone previews select the connected Time 2 / Round 2 automatically. Plugin-only settings cannot read WatchInfo; their temporary preview-watch selector affects only the current page and is never saved or sent to the watch.
 
 Required round activity footer data is fitted against its final circular band before optional labels and symbols. The existing utility outlines may yield down to 16px for an atomic value and unit; an unrepresentable datum uses the localized overflow label. Optional identity may ellipsize. Secondary content yields before the required primary block.
+
+## Optional hourly rain glance
+
+The phone adds Pebble’s hourly rain probability to the existing weather source
+when possible. If no weather reading is configured, it listens to the first
+location through one passive subscription. No extra polling, weather client or
+permission is added. The small timestamped snapshot keeps missing samples
+distinct from 0% and never extends an explicit provider expiry. The watch rolls
+it locally on its normal redraws and hides expired data, or temporarily yields
+the strip to activities and Timeline Peek. Keep the separately optional setting
+off by default and append any future wire keys without renumbering. The raw
+ČHMÚ provider uses end-of-hour Open-Meteo samples; normalize those by UUID
+without shifting generic Pebble providers.

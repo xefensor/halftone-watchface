@@ -119,6 +119,22 @@ async function run() {
     await capture('initial-'+language+'-'+width+'-'+appearance);
   }
   checks.push('real packaged Clay boots only after load, retains custom watch colours and hidden notification privacy; EN/CS at 320/360 light/dark; no load writes or autofocus');
+  const timerProvider='50e9ef12-a5ab-4369-a3b5-3447bfba5151';
+  const notice=async(scene,expected)=>{
+    await evaluate('document.querySelector("#halftone-preview-tab-'+scene+'").click()');
+    await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+    assert.equal(await evaluate('document.querySelector(".halftone-example-disabled").hidden'),!expected,scene);
+  };
+  const withoutMusic={...custom,SHOW_MUSIC:false,SHOW_ACTIVITIES:true};
+  await ready(fixture({'clay-settings':JSON.stringify(withoutMusic)}));
+  await notice('timer',false);await notice('music',true);
+  await change('SHOW_ACTIVITIES',false);await notice('timer',true);
+  const hiddenTimer={...custom,SHOW_ACTIVITIES:true,SHOW_MUSIC:true,
+    [state.preferencesKey]:{order:[timerProvider],hidden:[timerProvider]}};
+  await ready(fixture({'clay-settings':JSON.stringify(hiddenTimer)}));
+  await notice('timer',true);await notice('music',false);
+  assert.equal(await evaluate('__qa.writes.length'),0,'preview does not enable activity providers');
+  checks.push('Timer preview follows its own provider and master switch, independent of Music');
   assert.equal(localization.languages.length,17);for(const language of localization.languages){const words=localization.settingsStrings(language);assert.ok(words.phoneSaved&&words.phoneSaveUncertain&&words.phoneLoadFailed);assert.ok(files['config.html'].includes(words.phoneSaved));}
   checks.push('all 17 existing language dictionaries retain new save and load text in the actual offline configuration');
 

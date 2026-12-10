@@ -5,7 +5,7 @@ const namespace='halftone-complications-v1';
 function reopen(signature,records){
   const storage={[namespace]:JSON.stringify({signature,records})};
   create({cacheKey:namespace,pebble:{},keys:{},storage:{getItem:k=>storage[k]??null,setItem:(k,v)=>{storage[k]=v;}},
-    send(){},now:()=>1700000100000,later:()=>1,cancelLater(){}});
+    getSettings:()=>({}),send(){},now:()=>1700000100000,later:()=>1,cancelLater(){}});
   return JSON.parse(storage[namespace]);
 }
 test('upgrading the Halftone namespace removes legacy private values before source discovery',()=>{

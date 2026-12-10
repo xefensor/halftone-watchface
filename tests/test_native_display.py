@@ -17,11 +17,14 @@ int persist_read_data(uint32_t key,void *out,size_t size);
 int persist_write_data(uint32_t key,const void *data,size_t size);
 int persist_write_int(uint32_t key,int32_t value); int persist_write_bool(uint32_t key,bool value);
 ''')
+    (out/'pebble_sdk_version.h').write_text('#define PBL_API_EXISTS(x) 0\n')
     source=r'''
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 #include "pebble.h"
+#include "system-theme.h"
+static XoceUiSystemTheme s_system_theme;
 static uint8_t data[100][80];static int sizes[100],writes;static bool fail_write,corrupt_read;
 bool persist_exists(uint32_t key){return sizes[key]>0;}
 int persist_get_size(uint32_t key){return sizes[key];}
@@ -34,13 +37,17 @@ int persist_write_bool(uint32_t key,bool value){uint8_t b=value;return persist_w
 #include "display_preferences.c"
 int main(void){
  DisplayPreferences value,loaded,decoded;uint8_t bytes[DISPLAY_BYTES],status,flags;
- display_load(&value);assert(value.value[DISPLAY_MODE]==DISPLAY_EXPLICIT&&value.value[DISPLAY_TEXT_SIZE]==0&&value.revision==0);
+ display_load(&value);assert(value.value[DISPLAY_MODE]==DISPLAY_FOLLOW&&value.value[DISPLAY_TEXT_SIZE]==0&&value.revision==0);
  persist_write_int(2,0x123456);persist_write_int(3,0x654321);persist_write_int(75,0xabcdef);persist_write_bool(74,true);persist_write_bool(7,true);persist_write_bool(71,false);
  persist_write_bool(6,true);persist_write_bool(4,true);persist_write_bool(5,true);persist_write_bool(62,false);
  display_load(&value);assert(value.value[13]&&value.value[14]&&value.value[15]&&!value.value[16]);assert(value.value[0]==0x123456&&value.value[1]==0x654321&&value.value[3]==0xabcdef&&value.value[DISPLAY_MODE]==DISPLAY_QUIET&&value.value[DISPLAY_CLOCK]==12&&!value.value[DISPLAY_ANIMATIONS]);
  value.revision=0xffffffff;value.value[DISPLAY_TEXT_SIZE]=3;value.value[DISPLAY_MODE]=DISPLAY_FOLLOW;value.value[DISPLAY_MANUAL]=1;
  display_encode(&value,DISPLAY_APPLIED,DISPLAY_HELLO,bytes);assert(display_decode(bytes,sizeof(bytes),&decoded,&status,&flags));assert(!memcmp(&value,&decoded,sizeof(value))&&!status&&flags==DISPLAY_HELLO);
  assert(!display_decode(bytes,sizeof(bytes)-1,&decoded,NULL,NULL));bytes[1]=12;assert(!display_decode(bytes,sizeof(bytes),&decoded,NULL,NULL));
+ bytes[0]=1;bytes[1]=DISPLAY_LEGACY_FIELDS;bytes[3]=0;
+ assert(persist_write_data(78,bytes,DISPLAY_LEGACY_BYTES)==DISPLAY_LEGACY_BYTES);
+ display_load(&loaded);assert(!memcmp(&value,&loaded,sizeof(value)));
+ value.value[DISPLAY_DATE]=DISPLAY_MONTH_DAY;
  assert(display_save(&value));display_load(&loaded);assert(!memcmp(&value,&loaded,sizeof(value)));assert(!persist_read_bool(74));
  int before=writes;assert(display_save(&value));assert(writes==before);
  const uint32_t previous_rgb=persist_read_int(2);value.value[0]=0x111122;value.revision=2;fail_write=true;assert(!display_save(&value));assert((uint32_t)persist_read_int(2)==previous_rgb);fail_write=false;
@@ -66,7 +73,7 @@ static GColor s_day_colors[3],s_night_colors[3],s_background_color,s_text_color,
 static struct {DisplayPreferences display;struct {struct {bool valid,drawn;} cache;} activity_plan;} native_state,*s_native=&native_state;
 static unsigned s_system_text_size;static HalftoneType s_type;
 static bool s_large_text_enabled,s_depth_effect_enabled,s_text_shadow_enabled,s_panel_transitions;
-static uint8_t s_clock_format,s_vibration;static bool s_show_status,s_animations_enabled,quiet;
+static uint8_t s_clock_format,s_date_format,s_vibration;static bool s_show_status,s_animations_enabled,quiet;
 static void *s_window=(void*)1;static unsigned palette_updates;
 static bool quiet_time_is_active(void){return quiet;}
 static void window_set_background_color(void *window,GColor color){(void)window;(void)color;++palette_updates;}
@@ -97,5 +104,5 @@ static void prv_sync_layers(void){}
     source=source.replace('int main(void){',declarations+'\n'+callback('prv_apply_colors')+'\n'+callback('prv_display_apply')+'\nint main(void){')
     source=source.replace(' puts("native display:',checks+'\n puts("native display:',1)
     (out/'test.c').write_text(source)
-    subprocess.run([os.environ.get('CC','cc'),'-std=c99','-Wall','-Wextra','-Werror','-I'+str(out),'-I'+str(out/'include'),'-I'+str(ROOT/'src/c'),'-I'+str(ROOT/'node_modules'),'-I'+str(ROOT/'node_modules/pebble-watchface-core/include'),'-I'+str(ROOT/'node_modules/pebble-activities/include'),str(out/'test.c'),'-o',str(out/'test')],check=True)
+    subprocess.run([os.environ.get('CC','cc'),'-std=c99','-Wall','-Wextra','-Werror','-I'+str(out),'-I'+str(out/'include'),'-I'+str(ROOT/'src/c'),'-I'+str(ROOT/'node_modules'),'-I'+str(ROOT/'node_modules/pebble-xoce-ui/include'),'-I'+str(ROOT/'node_modules/pebble-watchface-core/include'),'-I'+str(ROOT/'node_modules/pebble-activities/include'),str(out/'test.c'),'-o',str(out/'test')],check=True)
     subprocess.run([str(out/'test')],check=True)

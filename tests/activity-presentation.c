@@ -38,7 +38,65 @@ static void check(ActivityLayout *p,const char *main,bool vector) {
     assert(p->footer_baseline[last]+measure(NULL,p->footer.text[last],p->footer_point).descent<=208);
   }
 }
+static unsigned role_queries,support_queries,clock_queries;
+static MusicTextMetrics counted_body(void *context,const char *text,int point) {
+  (void)context;(void)point;
+  if(!strcmp(text,"Pace"))++role_queries;
+  if(!strcmp(text,"Paused"))++support_queries;
+  return (MusicTextMetrics){(int)strlen(text)*4,8,4};
+}
+static MusicTextMetrics counted_clock(void *context,const char *text,int point) {
+  (void)context;(void)text;++clock_queries;
+  return (MusicTextMetrics){point*2,24,4};
+}
+static void check_layout_work(void) {
+  ActivityLayout plan;
+  const int top=ACTIVITY_CONTENT_TOP;
+  ActivityGeometry g={0,70,top+100,0,70};
+  activity_layout_build_in("00:05","Pace","Paused","",false,true,false,false,false,false,false,
+      18,18,top,counted_body,counted_clock,NULL,&plan,24,18,26,g.bottom,false,g);
+  assert(plan.main.count==1&&plan.support.count==1&&plan.role_baseline);
+  assert(role_queries==1&&support_queries==2);
+  assert(plan.main_baseline[0]+4+4==plan.support_baseline[0]-8);
+  clock_queries=0;
+  g.bottom=top+42;
+  activity_layout_build_in("00:05","","Paused","",false,true,false,false,false,false,false,
+      18,18,top,counted_body,counted_clock,NULL,&plan,24,18,26,g.bottom,false,g);
+  assert(plan.main.count==1&&plan.point==32&&!plan.support.count);
+  // Probe each point just once, even though no size fits with support present.
+  assert(clock_queries==9);
+
+  // The number and its unit/state must win over an optional caption.
+  // Use fixed 28px ink so a normal 28px footer leaves too little room.
+  g.bottom=top+60;
+  activity_layout_build_in("00:05","","","Paused",false,true,false,true,false,false,false,
+      18,18,top,counted_body,counted_clock,NULL,&plan,24,18,26,g.bottom,true,g);
+  assert(plan.main.count==1&&!plan.secondary&&plan.footer.count==1);
+  assert(!strcmp(plan.main.text[0],"00:05")&&!strcmp(plan.footer.text[0],"Paused"));
+  g.bottom=top+50;
+  activity_layout_build_in("00:05","","","Optional identity",false,false,true,true,false,false,true,
+      18,18,top,counted_body,counted_clock,NULL,&plan,24,18,26,g.bottom,false,g);
+  assert(plan.main.count==1&&!plan.secondary&&!plan.footer.count&&!plan.icon_size);
+  assert(!strcmp(plan.main.text[0],"00:05"));
+  activity_layout_build_in("00:05","","","Paused",false,true,false,true,false,false,false,
+      18,18,top,counted_body,counted_clock,NULL,&plan,24,18,26,g.bottom,true,g);
+  assert(!plan.main.count&&!plan.secondary);
+  assert(plan.footer.count==1&&!strcmp(plan.footer.text[0],"Paused"));
+}
 int main(void) {
+  check_layout_work();
+  PavCard clock={.main={.type=PAV_CLOCK},.source_state=PAV_PAUSED};
+  assert(activity_compact_pause_mark(&clock));
+  clock.directions[0]=PAV_DIRECTION_STRAIGHT;
+  assert(!activity_compact_pause_mark(&clock));
+  clock.directions[0]=0;clock.flags=PAV_HAS_IMAGE;
+  assert(!activity_compact_pause_mark(&clock));
+  clock.flags=0;clock.source_state=PAV_ACTIVE;
+  assert(!activity_compact_pause_mark(&clock));
+  clock.source_state=PAV_PAUSED;clock.compact_item=1;clock.support.type=PAV_VALUE;
+  assert(!activity_compact_pause_mark(&clock));
+  clock.support.type=PAV_CLOCK;
+  assert(activity_compact_pause_mark(&clock));
   // Loading/missing artwork uses precisely the same metadata and title geometry.
   for(unsigned secondary=0;secondary<2;++secondary)for(unsigned artist=0;artist<2;++artist){
     ActivityLayout pending,loaded;

@@ -158,6 +158,7 @@ module.exports = function() {
     '.halftone-choice select:focus-visible,button:focus-visible,summary:focus-visible{outline:var(--focus-width) solid var(--accent);outline-offset:3px}',
     '.halftone-section-nav{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 24px}',
     '.halftone-section-nav button{flex:1 1 auto;min-width:0;min-height:var(--control-height);width:auto;max-width:100%;margin:0;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);box-shadow:none;font:650 16px/1.5 var(--font-family);text-transform:none;letter-spacing:0;white-space:normal;overflow-wrap:normal;word-break:normal}',
+    '.halftone-section-target{scroll-margin-top:16px}',
     '.halftone-section-target:focus{outline:var(--focus-width) solid var(--accent);outline-offset:3px}',
     '.halftone-preview-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0 0 16px}',
     '.halftone-preview-tabs button{min-width:0;width:100%;margin:0;text-transform:none;letter-spacing:0;box-shadow:none;min-height:var(--control-height);padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink);font:650 16px/1.5 var(--font-family);white-space:normal;overflow-wrap:anywhere}',
@@ -214,6 +215,10 @@ module.exports = function() {
     '.halftone-health-help{font-size:12px!important;margin-top:4px!important}',
     '.halftone-details{padding:13px 16px;border-top:1px solid var(--line)}',
     '.halftone-details summary{font-size:16px}',
+    '.halftone-activity-guide details{border:1px solid var(--line);border-radius:8px;background:var(--field)}',
+    '.halftone-activity-guide summary{min-height:var(--control-height);padding:11px 12px;color:var(--ink);font-weight:650;cursor:pointer}',
+    '.halftone-activity-guide details[open] summary{border-bottom:1px solid var(--line)}',
+    '.halftone-activity-guide p{margin:0;padding:10px 12px;color:var(--muted);font-size:14px;line-height:1.55}',
     '.halftone-details .component{padding:10px 0!important}',
     '.halftone-details p{font-size:12px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}',
     '.halftone-warning p{color:#a84d00}',
@@ -228,7 +233,7 @@ module.exports = function() {
     '.component-submit .halftone-reload-saved{margin-top:8px;border:1px solid var(--line);background:var(--field);color:var(--ink);font-weight:650}',
     '.halftone-save-buttons{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}',
     '.component-submit .halftone-discard{border:1px solid var(--line);background:var(--field);color:var(--ink);font-weight:650}',
-    '#main-form input,#main-form select,.component-select .value,.halftone-preview-title,.halftone-activity-name{font-size:16px}',
+    '#main-form input,#main-form select,.component-select .value,.halftone-activity-name{font-size:16px}',
     '#main-form .halftone-preview-note,#main-form .halftone-health-help,.halftone-details p,.halftone-state,.halftone-reading small,.halftone-health small,.halftone-activity-name small,.halftone-activity-announcement{font-size:14px!important}',
     '#main-form button{display:inline-flex;align-items:center;justify-content:center;text-align:center}#main-form .component-submit button{display:flex}.component-select .value{display:flex;align-items:center;line-height:1.5}',
     '@media(max-width:340px){body{padding-left:12px;padding-right:12px}.section>.component{padding-left:12px;padding-right:12px}.halftone-reading-grid{gap:6px}.halftone-reading{padding:9px}.component-submit{padding-left:12px;padding-right:12px}}',
@@ -330,6 +335,7 @@ module.exports = function() {
     function updateDirty() {}
     var activityHost = node(item('halftone-activity-order'));
     var activityPreferences = data.activityPreferences || {}, activityOrder = [], activityHidden = [];
+    var timerProvider='50e9ef12-a5ab-4369-a3b5-3447bfba5151';
     var activityProviders = Object.create(null), activityList, activityAnnouncement;
     var activityPluginSwitch=field('SHOW_ACTIVITIES');
     function providerKey(value) { return typeof value === 'string' &&
@@ -493,7 +499,7 @@ module.exports = function() {
     var night = field('NIGHT_PALETTE'), appearanceMode=field('APPEARANCE_MODE'), manualAppearance=field('MANUAL_APPEARANCE');
     show(night,false);
     function nightSelected(){return Number(appearanceMode.get())!==1&&Number(manualAppearance.get())===1;}
-    function dayEditable(){return Number(appearanceMode.get())===1||!nightSelected();}
+    function dayEditable(){return Number(appearanceMode.get())!==2||!nightSelected();}
     var previewPalette;
     var theme = choice('halftone-theme',t('theme'),[['light',t('themeLight')],['dark',t('themeDark')],['custom',t('themeCustom')]],initialTheme);
     function updateColors() {
@@ -582,10 +588,10 @@ module.exports = function() {
       show(manualAppearance,mode===2);
       show(item('halftone-appearance-unavailable'),mode===0);
       show(item('halftone-theme'),dayEditable());show(item('halftone-palette-code'),dayEditable());
-      ['NIGHT_BACKGROUND_COLOR','NIGHT_TEXT_COLOR','NIGHT_ACCENT_COLOR'].forEach(function(key) { show(field(key),mode===1||isNight); });
+      ['NIGHT_BACKGROUND_COLOR','NIGHT_TEXT_COLOR','NIGHT_ACCENT_COLOR'].forEach(function(key) { show(field(key),mode!==2||isNight); });
       if (previewPalette) {
-        previewPalette.parentNode.hidden = mode!==1;
-        if(mode!==1)previewPalette.value=isNight?'quiet':'day';
+        previewPalette.parentNode.hidden = mode===2;
+        if(mode===2)previewPalette.value=isNight?'quiet':'day';
       }
       updateColors(); updateDirty();
     }
@@ -684,9 +690,19 @@ module.exports = function() {
     appMode.addEventListener('change',function() { renderApps(); updateNotifications(); });
     renderApps();
 
+    var activityGuide=node(item('halftone-activity-guide'));
+    if(activityGuide){
+      clear(activityGuide);activityGuide.classList.add('halftone-activity-guide');
+      var guide=make('details');guide.appendChild(make('summary',t('activityIntroTitle')));
+      ['activityIntroDefinition','activityIntroExample','activityIntroSetup','activityIntroConnection'].forEach(function(key) {
+        guide.appendChild(make('p',t(key)));
+      });
+      activityGuide.appendChild(guide);
+    }
+
     var readings = node(item('halftone-readings'));
     if (readings) {
-      clear(readings); readings.appendChild(make('strong',t('twoReadings')));
+      clear(readings);
       var grid = make('div',null,'halftone-reading-grid');
       [0,1].forEach(function(index) {
         var slot = (data.slots || [])[index] || {}, card = make('div',null,'halftone-reading');
@@ -789,7 +805,7 @@ module.exports = function() {
       submitHost.appendChild(reloadSaved);
     }
     function signature() {
-      return JSON.stringify(['BACKGROUND_COLOR','TEXT_COLOR','ACCENT_COLOR','CLOCK_FORMAT','ANIMATIONS','SHOW_STATUS','SHOW_ACTIVITIES','SHOW_MUSIC','SHOW_NOTIFICATIONS','NOTIFICATION_PREVIEW','NOTIFICATION_APP_ONLY','NOTIFICATION_VIBRATION','NOTIFICATION_APPS','NIGHT_PALETTE','NIGHT_BACKGROUND_COLOR','NIGHT_TEXT_COLOR','NIGHT_ACCENT_COLOR','TEXT_SIZE','APPEARANCE_MODE','MANUAL_APPEARANCE','LARGE_TEXT','DEPTH_EFFECT','TEXT_SHADOW','PANEL_TRANSITIONS'].map(function(key) { return field(key).get(); }).concat([notification.get() && appMode.value === 'selected' ? appEntry.value.trim() : '',activityValue()]));
+      return JSON.stringify(['BACKGROUND_COLOR','TEXT_COLOR','ACCENT_COLOR','CLOCK_FORMAT','DATE_FORMAT','ANIMATIONS','SHOW_STATUS','SHOW_HOURLY_RAIN','SHOW_ACTIVITIES','SHOW_MUSIC','SHOW_NOTIFICATIONS','NOTIFICATION_PREVIEW','NOTIFICATION_APP_ONLY','NOTIFICATION_VIBRATION','NOTIFICATION_APPS','NIGHT_PALETTE','NIGHT_BACKGROUND_COLOR','NIGHT_TEXT_COLOR','NIGHT_ACCENT_COLOR','TEXT_SIZE','APPEARANCE_MODE','MANUAL_APPEARANCE','LARGE_TEXT','DEPTH_EFFECT','TEXT_SHADOW','PANEL_TRANSITIONS'].map(function(key) { return field(key).get(); }).concat([notification.get() && appMode.value === 'selected' ? appEntry.value.trim() : '',activityValue()]));
     }
     updateDirty = function() {
       if (!initialSnapshot || restoring) { return; }
@@ -823,9 +839,9 @@ module.exports = function() {
       });
     }
 
-    var previewHost = node(item('halftone-preview')), canvas, previewCaption, timelineCaption, disabledCaption, formatCaption, previewState = 'idle', request = 0, imageCache = {};
+    var previewHost = node(item('halftone-preview')), canvas, previewCaption, timelineCaption, disabledCaption, formatCaption, previewState = 'idle', request = 0, imageCache = {}, paintedPreview = null;
     if (previewHost) {
-      clear(previewHost); previewHost.appendChild(make('h3',t('layoutPreview'),'halftone-preview-title')); var tabs = make('div',null,'halftone-preview-tabs'); tabs.setAttribute('role','tablist');
+      clear(previewHost); var tabs = make('div',null,'halftone-preview-tabs'); tabs.setAttribute('role','tablist');
       tabs.setAttribute('aria-label',t('samplePreview'));
       [['idle','previewIdle'],['music','previewMusic'],['timer','previewTimer'],['notification-summary','previewBanner'],['notification','previewMessage'],['timeline','previewTimeline']].forEach(function(pair) {
         var button = make('button',t(pair[1])); button.type = 'button'; button.setAttribute('role','tab');
@@ -871,7 +887,7 @@ module.exports = function() {
           roundPreview=watchSelect.value==='gabbro';assets=roundPreview?Object.assign({},previewAssets,previewAssets.round):previewAssets;
           previewWidth=roundPreview?260:200;previewHeight=roundPreview?260:228;
           canvas.width=previewWidth;canvas.height=previewHeight;canvas.style.width=previewWidth+'px';canvas.style.aspectRatio=previewWidth+'/'+previewHeight;
-          stage.style.width=(previewWidth+12)+'px';stage.style.borderRadius=roundPreview?'50%':'';imageCache={};renderPreview();
+          stage.style.width=(previewWidth+12)+'px';stage.style.borderRadius=roundPreview?'50%':'';imageCache={};paintedPreview=null;renderPreview();
         });
       }
       canvas = make('canvas'); canvas.id = 'halftone-preview-canvas'; canvas.width = previewWidth; canvas.height = previewHeight;
@@ -961,41 +977,48 @@ module.exports = function() {
       var sampleState = previewState;
       var key = sampleState + '-' + format + '-' + (exactTheme || 'light');
       var frame = (assets.frames || {})[key];
-      var ctx = canvas.getContext('2d'), serial = request;
+      var serial = request;
       canvas.setAttribute('aria-label',t('samplePreview') + ': ' + t({idle:'previewIdle',music:'previewMusic',timer:'previewTimer','notification-summary':'previewBanner',notification:'previewMessage',timeline:'previewTimeline'}[previewState]) +
         (night.get() ? ' · ' + t(quietPreview ? 'previewQuietTime' : 'previewDay') : ''));
-      previewCaption.textContent = t(exactTheme ? 'previewSettingsNote' : 'previewCustomHelp')+' '+t('previewOpticalStyle');
+      previewCaption.textContent = t(exactTheme ? 'previewSettingsNote' : 'previewCustomHelp')+' '+t('previewOpticalStyle')+' '+t('dateFormat')+': '+t(Number(field('DATE_FORMAT').get())===1?'dateMonthDay':'dateDayMonth')+'.';
+      if(assets.currentIdle&&sampleState!=='idle')previewCaption.textContent+=' '+t('samplePreview')+' (v'+assets.version+').';
       timelineCaption.hidden = previewState !== 'timeline';
       disabledCaption.hidden = !(previewState === 'music' && !field('SHOW_MUSIC').get() ||
-        previewState === 'timer' && (!field('SHOW_ACTIVITIES').get() || !field('SHOW_MUSIC').get()) ||
+        previewState === 'timer' && (!field('SHOW_ACTIVITIES').get() || activityHidden.indexOf(timerProvider)>=0) ||
         previewState === 'notification' && (!notification.get() || noticeMode.value !== 'preview') || previewState === 'notification-summary' && (!notification.get() || noticeMode.value === 'app'));
       formatCaption.hidden = Number(field('CLOCK_FORMAT').get()) !== 0 || Number(assets.systemFormat) === 12 || Number(assets.systemFormat) === 24;
-      ctx.fillStyle = css(background); ctx.fillRect(0,0,previewWidth,previewHeight);
+      // A caption or activity visibility change needn't touch the fixed
+      // native example pixels. Reuse the last paint, not a second image buffer.
+      var paintKey=[previewWidth,previewHeight,key,foreground,background,highlight].join(':');
+      if(paintedPreview===paintKey)return;
+      var ctx=canvas.getContext('2d');paintedPreview=null;
+      ctx.fillStyle=css(background);ctx.fillRect(0,0,previewWidth,previewHeight);
       if (!frame) { previewCaption.textContent = t('noExample'); return; }
       if (typeof frame === 'string') { frame = {src:frame}; }
       function draw(image) {
         if (serial !== request) { return; }
         if (image.naturalWidth !== previewWidth || image.naturalHeight !== previewHeight) { previewCaption.textContent = t('noExample'); return; }
         ctx.drawImage(image,0,0,previewWidth,previewHeight);
-        if (exactTheme) { return; }
+        if (exactTheme) { paintedPreview=paintKey;return; }
         // Custom colours reuse the actual native geometry. Reverse-mapping a
         // quantised capture cannot recover every coverage sample: the page
         // explicitly identifies these colours as approximate. Provider images
         // and the OS-owned Timeline card retain their captured pixels.
         var pixels=ctx.getImageData(0,0,previewWidth,previewHeight);
         recolorPreview(pixels,frame.preserve||[],foreground,background,highlight,previewState==='timeline',previewWidth,previewHeight,roundPreview);
-        ctx.putImageData(pixels,0,0);
+        ctx.putImageData(pixels,0,0);paintedPreview=paintKey;
       }
       if (imageCache[key] && imageCache[key].complete) { draw(imageCache[key]); return; }
       var image = new Image(); imageCache[key] = image; image.onload = function() { draw(image); }; image.onerror = function() { if (serial === request) { previewCaption.textContent = t('noExample'); } }; image.src = frame.src;
     }
     field('CLOCK_FORMAT').on('change',renderPreview);
+    field('DATE_FORMAT').on('change',renderPreview);
     field('SHOW_MUSIC').on('change',renderPreview);
     updateNotifications(); updateColors();
     initialSnapshot = signature();
     confirmedForm = JSON.parse(JSON.stringify(clay.serialize()));
     if (bridge) bridge.remember(clay.serialize());
-    ['BACKGROUND_COLOR','TEXT_COLOR','ACCENT_COLOR','CLOCK_FORMAT','ANIMATIONS','SHOW_STATUS','SHOW_ACTIVITIES','SHOW_MUSIC','SHOW_NOTIFICATIONS','NOTIFICATION_PREVIEW','NOTIFICATION_APP_ONLY','NOTIFICATION_VIBRATION','NOTIFICATION_APPS','NIGHT_PALETTE','NIGHT_BACKGROUND_COLOR','NIGHT_TEXT_COLOR','NIGHT_ACCENT_COLOR','TEXT_SIZE','APPEARANCE_MODE','MANUAL_APPEARANCE','LARGE_TEXT','DEPTH_EFFECT','TEXT_SHADOW','PANEL_TRANSITIONS'].forEach(function(key) { field(key).on('input change',updateDirty); });
+    ['BACKGROUND_COLOR','TEXT_COLOR','ACCENT_COLOR','CLOCK_FORMAT','DATE_FORMAT','ANIMATIONS','SHOW_STATUS','SHOW_HOURLY_RAIN','SHOW_ACTIVITIES','SHOW_MUSIC','SHOW_NOTIFICATIONS','NOTIFICATION_PREVIEW','NOTIFICATION_APP_ONLY','NOTIFICATION_VIBRATION','NOTIFICATION_APPS','NIGHT_PALETTE','NIGHT_BACKGROUND_COLOR','NIGHT_TEXT_COLOR','NIGHT_ACCENT_COLOR','TEXT_SIZE','APPEARANCE_MODE','MANUAL_APPEARANCE','LARGE_TEXT','DEPTH_EFFECT','TEXT_SHADOW','PANEL_TRANSITIONS'].forEach(function(key) { field(key).on('input change',updateDirty); });
     updateDirty();
     var displayHost=node(item('halftone-display-status')),displayLabel,displayRetry,displayBusy=false;
     if(displayHost){

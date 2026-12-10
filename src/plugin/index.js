@@ -1,11 +1,12 @@
 'use strict';
 
-var navigation=require('../common/activity-navigation');
+var navigation=require('../common/activity-navigation'),navigationSource;
 Pebble.registerSourceHandler(function(request,respond){
   if(!request||request.category!=='navigation'||request.item!=='presented_activities'){
     respond.error('INVALID_REQUEST');return;
   }
-  respond.data(navigation.source(localStorage,Date.now()));
+  if(!navigationSource)navigationSource=navigation.createSource(localStorage);
+  respond.data(navigationSource(Date.now()));
 });
 if (typeof Pebble.registerConfigHandler === 'function') Pebble.registerConfigHandler(function(message,respond){
   try {

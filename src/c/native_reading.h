@@ -137,7 +137,13 @@ static inline const char *reading_caption(const ComplicationSlot *slot,unsigned 
       (*qualifier&&reading_same_label(context,qualifier))||
       (kind==COMPLICATION_SEMANTIC_TEMPERATURE&&reading_same_label(context,"temperature"))||
       (detail==COMPLICATION_DETAIL_FEELS_LIKE&&reading_same_label(context,"feels like"))||
-      (kind==COMPLICATION_SEMANTIC_PRECIPITATION&&reading_same_label(context,"precipitation"))||
+      (kind==COMPLICATION_SEMANTIC_PRECIPITATION&&
+        (reading_same_label(context,"precipitation") ||
+         (slot->source_kind==COMPLICATION_SOURCE_WEATHER&&
+          (reading_same_label(context,"chance of rain") || reading_same_label(context,"rain chance") ||
+           reading_same_label(context,"chance of precipitation") ||
+           reading_same_label(context,"precipitation probability") ||
+           reading_same_label(context,"pravděpodobnost srážek")))))||
       (kind==COMPLICATION_SEMANTIC_BATTERY&&(reading_same_label(context,"battery level")||
         (slot->source_kind==COMPLICATION_SOURCE_PHONE&&
          reading_same_label(context,language->details[COMPLICATION_DETAIL_PHONE_BATTERY])))))context="";

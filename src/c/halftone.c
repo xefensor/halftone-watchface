@@ -1,5 +1,8 @@
 #include <pebble.h>
+#include <pebble-xoce-ui/system-theme.h>
+static XoceUiSystemTheme s_system_theme;
 #include <pebble-xoce-ui/pebble-xoce-ui.h>
+#include <pebble-xoce-ui/motion-clock.h>
 #include "complication_data.h"
 #include "context_data.h"
 #include <pebble-watchface-core/readings.h>
@@ -12,7 +15,7 @@
 #include "reading_presentation.h"
 #include "reading_layout.h"
 #include "generated_clock_glyphs.h"
-#include "generated_body_metrics.h"
+#include "body_text_extents.h"
 #include "font_raster.h"
 #include "music_layout.h"
 #include "native_reading.h"
@@ -20,6 +23,7 @@
 #include "native_settings.h"
 #include "display_preferences.h"
 #include "activity_plan_cache.h"
+#include "hourly_rain.h"
 
 #define PERSIST_KEY_BACKGROUND_COLOR 2
 #define PERSIST_KEY_TEXT_COLOR 3
@@ -58,7 +62,7 @@ typedef struct {
   ReadingParts number;
   char main[ACTIVITY_LINE_BYTES],role[PAV_LABEL_BYTES+5];
   char support[ACTIVITY_LINE_BYTES],secondary[ACTIVITY_LINE_BYTES];
-  bool numeric,needs_tick;
+  bool numeric,needs_tick,secondary_pause;
   ActivityPlanCache cache;
 } ActivityPlan;
 
@@ -76,21 +80,13 @@ static const int8_t s_depth_dot_radii[DEPTH_DOT_TRANSITION_STEPS] = {
 };
 
 static int prv_first_grid_point(int start, int origin) {
-  int point = origin;
-  while (point - DOT_SPACING >= start) {
-    point -= DOT_SPACING;
-  }
-  while (point < start) {
-    point += DOT_SPACING;
-  }
-  return point;
+  const int remainder = (origin - start) % DOT_SPACING;
+  return start + (remainder < 0 ? remainder + DOT_SPACING : remainder);
 }
 
 static void prv_draw_horizontal_dot_run(GContext *ctx, int y, int start,
-                                        int end, int radius, int phase,
+                                        int end, int first, int radius, int phase,
                                         int screen_width) {
-  const int origin = screen_width / 2 + phase;
-  const int first = prv_first_grid_point(start, origin);
   const int center = screen_width / 2;
 
   // Build the second half by exact pixel reflection. Even-sized displays have
@@ -107,10 +103,8 @@ static void prv_draw_horizontal_dot_run(GContext *ctx, int y, int start,
 }
 
 static void prv_draw_vertical_dot_run(GContext *ctx, int x, int start,
-                                      int end, int radius, int phase,
-                                      int screen_height) {
-  const int origin = screen_height / 2 + phase;
-  const int first = prv_first_grid_point(start, origin);
+                                        int end, int first, int radius, int phase,
+                                        int screen_height) {
   const int center = screen_height / 2;
 
   for (int y = first; y < center; y += DOT_SPACING) {
@@ -123,18 +117,12 @@ static void prv_draw_vertical_dot_run(GContext *ctx, int x, int start,
   }
 }
 
-static void prv_draw_corner_connector(GContext *ctx, int left, int top,
-                                      int right, int bottom,
-                                      int horizontal_point,
-                                      int vertical_point, int corner_radius,
-                                      int dot_radius,
-                                      bool mirror_x, bool mirror_y) {
-  int horizontal_gap = mirror_x
-      ? right - corner_radius - horizontal_point
-      : horizontal_point - (left + corner_radius);
-  int vertical_gap = mirror_y
-      ? bottom - corner_radius - vertical_point
-      : vertical_point - (top + corner_radius);
+static void prv_draw_corner_connectors(GContext *ctx, int left, int top,
+                                       int right, int bottom,
+                                       int first_horizontal, int first_vertical,
+                                       int corner_radius, int dot_radius) {
+  int horizontal_gap = first_horizontal - (left + corner_radius);
+  int vertical_gap = first_vertical - (top + corner_radius);
 
   if (horizontal_gap < 0) {
     horizontal_gap = 0;
@@ -154,6 +142,11 @@ static void prv_draw_corner_connector(GContext *ctx, int left, int top,
     interval_count = 2;
   }
 
+  // The gaps are each at most a grid step minus one, and the corner arc
+  // never exceeds the outer radius. Fit once, keep the exact paint order.
+  enum { MAX_INTERVALS = ((DOT_OUTER_CORNER_RADIUS * 157 + 50) / 100 +
+                         2 * (DOT_SPACING - 1) + DOT_SPACING / 2) / DOT_SPACING };
+  GPoint offsets[MAX_INTERVALS - 1];
   for (int i = 1; i < interval_count; i++) {
     const int distance =
         (i * total_length + interval_count / 2) / interval_count;
@@ -180,9 +173,17 @@ static void prv_draw_corner_connector(GContext *ctx, int left, int top,
           distance - horizontal_gap - corner_arc_length;
     }
 
-    const int screen_x = mirror_x ? right - x : left + x;
-    const int screen_y = mirror_y ? bottom - y : top + y;
-    graphics_fill_circle(ctx, GPoint(screen_x, screen_y), dot_radius);
+    offsets[i - 1] = GPoint(x, y);
+  }
+  for (int corner = 0; corner < 4; ++corner) {
+    const bool mirror_x = corner == 1 || corner == 2;
+    const bool mirror_y = corner >= 2;
+    for (int i = 0; i < interval_count - 1; ++i) {
+      const GPoint offset = offsets[i];
+      const int x = mirror_x ? right - offset.x : left + offset.x;
+      const int y = mirror_y ? bottom - offset.y : top + offset.y;
+      graphics_fill_circle(ctx, GPoint(x, y), dot_radius);
+    }
   }
 }
 
@@ -205,41 +206,29 @@ static void prv_draw_rounded_dot_ring(GContext *ctx, GRect bounds, int depth,
   const int vertical_origin = bounds.size.h / 2 + phase;
   const int first_horizontal =
       prv_first_grid_point(horizontal_start, horizontal_origin);
-  const int last_horizontal = bounds.size.w - 1 - first_horizontal;
   const int first_vertical =
       prv_first_grid_point(vertical_start, vertical_origin);
-  const int last_vertical = bounds.size.h - 1 - first_vertical;
   // Every side uses the same fixed grid. The middle ring is always exactly a
   // half-step out of phase, so the zig-zag cannot drift or stretch.
   prv_draw_horizontal_dot_run(ctx, top, horizontal_start, horizontal_end,
-                              dot_radius, phase, bounds.size.w);
+                              first_horizontal, dot_radius, phase, bounds.size.w);
   prv_draw_horizontal_dot_run(ctx, bottom, horizontal_start, horizontal_end,
-                              dot_radius, phase, bounds.size.w);
+                              first_horizontal, dot_radius, phase, bounds.size.w);
   prv_draw_vertical_dot_run(ctx, left, vertical_start, vertical_end,
-                            dot_radius, phase, bounds.size.h);
+                            first_vertical, dot_radius, phase, bounds.size.h);
   prv_draw_vertical_dot_run(ctx, right, vertical_start, vertical_end,
-                            dot_radius, phase, bounds.size.h);
+                            first_vertical, dot_radius, phase, bounds.size.h);
 
-  // Each connector is fitted between the actual nearest side dots. This is
-  // essential on the 200 x 228 display, where a mirrored hand-made pattern
-  // otherwise overlaps at one end and leaves a gap at the other.
-  prv_draw_corner_connector(ctx, left, top, right, bottom, first_horizontal,
-                            first_vertical, corner_radius, dot_radius,
-                            false, false);
-  prv_draw_corner_connector(ctx, left, top, right, bottom, last_horizontal,
-                            first_vertical, corner_radius, dot_radius,
-                            true, false);
-  prv_draw_corner_connector(ctx, left, top, right, bottom, last_horizontal,
-                            last_vertical, corner_radius, dot_radius,
-                            true, true);
-  prv_draw_corner_connector(ctx, left, top, right, bottom, first_horizontal,
-                            last_vertical, corner_radius, dot_radius,
-                            false, true);
+  prv_draw_corner_connectors(ctx, left, top, right, bottom, first_horizontal,
+                             first_vertical, corner_radius, dot_radius);
 }
 
 
+static HourlyRain s_hourly_rain;
 static Window *s_window;
 static Layer *s_window_layer, *s_background_layer, *s_context_layer;
+static int16_t s_context_top, s_context_height;
+static bool s_context_geometry_valid;
 #ifdef PBL_ROUND
 
 static Layer *s_border_layer;
@@ -250,7 +239,7 @@ static bool s_large_text_enabled,s_depth_effect_enabled,s_text_shadow_enabled,s_
 static uint8_t s_vibration;
 static uint32_t s_seen_burst;
 static bool s_use_12_hour,s_app_focused=true;
-static uint8_t s_clock_format;
+static uint8_t s_clock_format,s_date_format;
 static bool s_show_status, s_animations_enabled;
 static BatteryChargeState s_battery;
 // Allocate the shared engine, transient snapshots and raster scratch once.
@@ -273,10 +262,11 @@ typedef struct {
   ActivityNavigation navigation;
   WatchPose pose,pose_from,pose_target;
   DisplayPreferences display;
-  uint8_t display_reply[DISPLAY_BYTES];
+  uint8_t display_reply[DISPLAY_BYTES],display_reply_length;
   uint32_t display_generation,display_flight;
   uint8_t display_attempts;
   bool display_pending,outbox_display;
+  FontRasterWork clock_raster_work;
 } NativeState;
 static NativeState *s_native;
 #define s_core (s_native->core)
@@ -295,6 +285,7 @@ static NativeState *s_native;
 #define s_complications s_core.complications
 #define s_has_complications s_core.has_complications
 #define s_phone_connected s_core.phone_connected
+static uint32_t s_context_timer_deadline;
 static AppTimer *s_context_timer, *s_startup_timer, *s_motion_timer,*s_activity_timer,*s_presentation_timer;
 // Three UTF-8 weekday scalars + separator + DD.MM. + NUL fit in24 bytes.
 static char s_compact_date_buffer[24], s_time_buffer[6];
@@ -309,9 +300,9 @@ static const uint8_t s_body_resources[BODY_FONT_COUNT] = {RESOURCE_ID_FONT_BODY_
   RESOURCE_ID_FONT_BODY_16,RESOURCE_ID_FONT_BODY_20,RESOURCE_ID_FONT_BODY_22,
   RESOURCE_ID_FONT_BODY_24,RESOURCE_ID_FONT_BODY_26,RESOURCE_ID_FONT_BODY_28,RESOURCE_ID_FONT_BODY_32};
 static bool s_pose_ready, s_layout_active, s_slide_active, s_peek_transition;
-static uint32_t s_layout_started, s_slide_started;
+static XoceUiMotionClock s_layout_clock,s_slide_clock;
 static float s_slide_amount=1;
-static bool s_private_rebaseline;
+static bool s_private_rebaseline,s_plain_live_readings,s_reading_cache_write_failed;
 static bool s_format_reply_pending,s_outbox_format_only,s_outbox_presentation,s_transport_ready;
 
 static void prv_apply_unobstructed_layout(void);
@@ -320,7 +311,7 @@ static int prv_activity_reserve(const PavCard *card,uint32_t now);
 static int prv_footer_point(const char *text);
 static void prv_sync_layers(void);
 static void prv_send_clock_format(void);
-static void prv_schedule_context_expiry(void);
+static void prv_schedule_context_expiry(bool rebase);
 static void prv_context_expired(void *context);
 static MusicTextMetrics prv_music_measure(void *context,const char *text,int point);
 static MusicTextMetrics prv_activity_clock_measure(void *context,const char *text,int point);
@@ -328,7 +319,7 @@ static void prv_activity_reset(void);
 static int prv_activity_top(void);
 static void prv_apply_colors(void);
 static void prv_send_display(void);
-static void prv_display_reply(const DisplayPreferences *value,uint8_t status,uint8_t flags);
+static void prv_display_reply(const DisplayPreferences *value,uint8_t status,uint8_t flags,bool legacy);
 static void prv_activity_clock_schedule(void);
 static void prv_cancel_motion(void);
 static void prv_schedule_motion(void);
@@ -391,7 +382,9 @@ static int prv_storage_read(void *context, uint32_t key, void *buffer, size_t le
 }
 static int prv_storage_write(void *context, uint32_t key, const void *buffer, size_t length) {
   (void)context;
-  return persist_write_data(key, buffer, length);
+  const int written=persist_write_data(key,buffer,length);
+  if(written!=(int)length)s_reading_cache_write_failed=true;
+  return written;
 }
 static void prv_storage_remove(void *context, uint32_t key) {
   (void)context;
@@ -404,6 +397,19 @@ static void prv_remove_legacy_data(void) {
   static const uint8_t keys[] = {1, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18};
   for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) { persist_delete(keys[i]); }
 }
+
+// The Core cache buffer is already sanitized. Only use it as an exact replay
+// check if the previous live packet matched those bytes after sanitizing.
+// A restored cache, a private/bitmap packet, or a freshness transition must
+// still take the normal validation, expiry and storage path.
+static bool prv_plain_reading_replay(const uint8_t *bytes,size_t length,time_t now) {
+  if(!s_plain_live_readings||!bytes||length!=s_core.complication_packet_length||
+      memcmp(bytes,s_core.complication_packet,length))return false;
+  for(unsigned i=0;i<sizeof(s_core.was_fresh)/sizeof(s_core.was_fresh[0]);++i)
+    if(s_core.was_fresh[i]!=complication_is_fresh(&s_core.complications.slots[i],now))return false;
+  return true;
+}
+
 
 
 static bool prv_slot_text(const ComplicationSlot *slot, char *text, size_t capacity) {
@@ -478,14 +484,33 @@ static void prv_draw_bitmap(GContext *ctx, const ComplicationSlot *slot,
 
 
 static int prv_round(float number) { return (int)(number < 0 ? number-0.5f : number+0.5f); }
+static size_t prv_body_index(int preferred) {
+  size_t i=BODY_FONT_COUNT-1;
+  while(i&&s_body_points[i]>preferred)--i;
+  return i;
+}
 static int prv_point(int preferred) {
-  for(size_t i=BODY_FONT_COUNT;i>0;--i) if(s_body_points[i-1]<=preferred) return s_body_points[i-1];
-  return s_body_points[0];
+  return s_body_points[prv_body_index(preferred)];
 }
 static GFont prv_body(int point) {
-  point=prv_point(point);
-  for(size_t i=0;i<BODY_FONT_COUNT;++i) if(s_body_points[i]==point) return s_body_fonts[i];
-  return s_body_fonts[0];
+  const size_t i=prv_body_index(point);
+  if(!s_body_fonts[i]) {
+    // All eight sizes remain available. Load only when this window needs
+    // this size for measurement or drawing, then keep it until unload.
+    s_body_fonts[i]=fonts_load_custom_font(resource_get_handle(s_body_resources[i]));
+    s_body_loaded[i]=s_body_fonts[i]!=NULL;
+    if(!s_body_fonts[i])s_body_fonts[i]=fonts_get_system_font(s_body_points[i]>=20?
+        FONT_KEY_GOTHIC_24_BOLD:FONT_KEY_GOTHIC_14_BOLD);
+  }
+  return s_body_fonts[i];
+}
+static void prv_release_body_fonts(void) {
+  for(size_t i=0;i<BODY_FONT_COUNT;++i) {
+    // The SDK handles a custom-load result containing its own built-in
+    // fallback; never pass our explicit system-font fallback to unload.
+    if(s_body_loaded[i])fonts_unload_custom_font(s_body_fonts[i]);
+    s_body_fonts[i]=NULL;s_body_loaded[i]=false;
+  }
 }
 static GSize prv_measure(const char *text,int point) {
   return graphics_text_layout_get_content_size(text,prv_body(point),GRect(0,0,2048,512),
@@ -621,10 +646,14 @@ static bool prv_raster_glyph(ClockPaint *paint,const ClockGlyph *glyph,
         prv_round((baseline-p.y*scale)*FONT_RASTER_ONE)};
     }
   }
-  const FontRasterScratch scratch={s_clock_coverage,sizeof(s_clock_coverage),
+  FontRasterWork *work=&s_native->clock_raster_work;
+  work->points=s_clock_raster_points;work->point_count=at;
+  work->contours=s_clock_raster_contours;work->contour_count=glyph->contour_count;
+  work->width=FACE_WIDTH;work->height=FULL_LAYOUT_HEIGHT;
+  work->scratch=(FontRasterScratch){s_clock_coverage,sizeof(s_clock_coverage),
       s_clock_intersections,CLOCK_GLYPH_MAX_POINTS};
-  return font_raster_rows(s_clock_raster_points,at,s_clock_raster_contours,
-      glyph->contour_count,FACE_WIDTH,FULL_LAYOUT_HEIGHT,scratch,prv_clock_row,paint);
+  work->draw_row=prv_clock_row;work->context=paint;
+  return font_raster_sweep(work);
 }
 static void prv_vector_ink(GContext *ctx,const char *text,float x,float baseline,float point,GColor color) {
   ClockPaint paint={.ctx=ctx};
@@ -658,37 +687,62 @@ static uint32_t prv_millis(void) {
   time_ms(&seconds,&millis);
   return (uint32_t)seconds*1000u+millis;
 }
+static const PavCard *prv_primary_activity_at(uint32_t now) {
+  return pav_state_select(&s_activities,now,0);
+}
 static const PavCard *prv_primary_activity(void) {
-  return pav_state_select(&s_activities,(uint32_t)time(NULL),0);
+  return prv_primary_activity_at((uint32_t)time(NULL));
 }
 static WatchPose prv_full_pose(void) {
   return halftone_pose(prv_primary_activity()!=NULL,s_large_text_enabled);
 }
-static WatchPose prv_current_pose(void) {
-  const int height=s_window_layer ? layer_get_unobstructed_bounds(s_window_layer).size.h : FULL_LAYOUT_HEIGHT;
-  return prv_view(halftone_pose_at_height(s_pose,height,s_large_text_enabled),height).pose;
+static int prv_pose_height(void) {
+  return s_window_layer?layer_get_unobstructed_bounds(s_window_layer).size.h:FULL_LAYOUT_HEIGHT;
+}
+static WatchPose prv_pose_at_height(int height) {
+  return halftone_pose_at_height(s_pose,height,s_large_text_enabled);
+}
+static WatchPose prv_fit_pose(WatchPose pose,int height) {
+  return prv_view(pose,height).pose;
+}
+/* Visibility and Peek depend only on pose blend fields, never on text fit. */
+static WatchPose prv_unfitted_pose(void) {
+  return prv_pose_at_height(prv_pose_height());
 }
 static void prv_private_clear(void) {
   prv_cancel_motion();
   prv_activity_reset();memset(&s_native->activity_plan,0,sizeof(s_native->activity_plan));
 }
+static int prv_dissolve_radius(void) {
+  return s_slide_active?3-(int)(s_slide_amount*3):0;
+}
 static void prv_motion_frame(void *context) {
   (void)context;s_motion_timer=NULL;
   if(!s_app_focused){prv_cancel_motion();s_pose=s_pose_target;return;}
   if(!s_layout_active&&!s_slide_active)return;
+  const bool layout_was_moving=s_layout_active;
+  const int previous_radius=prv_dissolve_radius();
   const uint32_t now=prv_millis();
   if(s_layout_active) {
-    const float t=watch_clamp((now-s_layout_started)/(float)LAYOUT_DURATION_MS);
+    const float t=watch_clamp(xoce_ui_motion_advance(&s_layout_clock,now,MOTION_FRAME_MS,LAYOUT_DURATION_MS)/(float)LAYOUT_DURATION_MS);
     s_pose=watch_pose_between(s_pose_from,s_pose_target,watch_ease_in_out(t));
     if(t>=1) { s_pose=s_pose_target;s_layout_active=false; }
   }
   if(s_slide_active) {
-    const float progress=(now-s_slide_started)/(float)INCOMING_DURATION_MS;
+    const float progress=xoce_ui_motion_advance(&s_slide_clock,now,MOTION_FRAME_MS,INCOMING_DURATION_MS)/(float)INCOMING_DURATION_MS;
     s_slide_amount=watch_incoming(progress);
     if(progress>=1){s_slide_active=false;s_slide_amount=1;}
   }
-  if(s_slide_active&&!s_layout_active&&s_context_layer)prv_dirty(s_context_layer);
-  else prv_sync_layers();
+  // An item-only transition, including its final frame, changes no
+  // clock, readings or frame geometry. Still paint the final activity so
+  // its confirmed presentation and any visible countdown can resume.
+  if(layout_was_moving) {
+    prv_sync_layers();
+    if(!s_layout_active&&s_slide_active)prv_dirty(s_background_layer);
+  } else if(!s_slide_active||prv_dissolve_radius()!=previous_radius) {
+    // Several easing samples map to the same integer-sized dots.
+    prv_dirty(s_context_layer);
+  }
   if(s_layout_active || s_slide_active) prv_schedule_motion();
   else prv_activity_clock_schedule();
 }
@@ -719,7 +773,7 @@ static void prv_apply_unobstructed_layout(void) {
         memcmp(activity->visual_token,s_native->activity_visual,8)));
   if(replaced&&motion&&s_panel_transitions) {
     s_native->activity_plan.cache.drawn=false;
-    s_slide_active=true;s_slide_amount=0;s_slide_started=prv_millis();
+    s_slide_active=true;s_slide_amount=0;s_slide_clock=(XoceUiMotionClock){prv_millis(),0};
   }
   if(!activity){s_slide_active=false;s_native->activity_identity[0]=0;}
   else {
@@ -732,7 +786,7 @@ static void prv_apply_unobstructed_layout(void) {
   if(layout_changed)s_native->activity_plan.cache.drawn=false;
   if(!s_pose_ready) {s_pose=s_pose_from=s_pose_target=target;s_pose_ready=true;}
   else if(memcmp(&target,&s_pose_target,sizeof(target))!=0) {
-    s_pose_from=s_pose;s_pose_target=target;s_layout_started=prv_millis();s_layout_active=motion;
+    s_pose_from=s_pose;s_pose_target=target;s_layout_clock=(XoceUiMotionClock){prv_millis(),0};s_layout_active=motion;
     if(!motion)s_pose=target;
   }
   if(!motion) {prv_cancel_motion();s_pose=s_pose_target;}
@@ -743,10 +797,12 @@ static void prv_apply_unobstructed_layout(void) {
 }
 static void prv_sync_layers(void) {
   if(!s_app_focused || !s_background_layer || !s_context_layer) return;
-  const WatchPose p=prv_current_pose();
-  const float reveal=watch_smooth((watch_context_visibility(p)-0.72f)/0.28f);
+  const int surface_height=prv_pose_height();
+  const WatchPose unfitted=prv_pose_at_height(surface_height);
+  const float reveal=watch_smooth((watch_context_visibility(unfitted)-0.72f)/0.28f);
   int top=ACTIVITY_EXPANDED_TOP;
-  if(s_layout_active||p.peek>0) {
+  if(s_layout_active||unfitted.peek>0) {
+    const WatchPose p=prv_fit_pose(unfitted,surface_height);
     // Keep incoming activity ink below the moving reading group. Offset the
     // bounds by the same amount so clipping does not move its final geometry.
     const float bottom=p.row_y+(prv_activity_top()>ACTIVITY_EXPANDED_TOP?p.label_y+8:p.number_size*0.5f+6);
@@ -755,24 +811,36 @@ static void prv_sync_layers(void) {
   }
   const int bottom=ACTIVITY_EXPANDED_TOP+prv_round((WATCH_ROUND_ELSE(224,208)-ACTIVITY_EXPANDED_TOP)*reveal);
   const int height=bottom>top?bottom-top:0;
-  layer_set_frame(s_context_layer,GRect(0,top,FACE_WIDTH,height));
-  layer_set_bounds(s_context_layer,GRect(0,top-ACTIVITY_EXPANDED_TOP,FACE_WIDTH,height));
-  layer_set_hidden(s_context_layer,height<=0);
+  // An easing/Peek sample may still change ink even when its clipping
+  // rectangle rounds to the same pixels. Repaint, but don't set it twice.
+  if(!s_context_geometry_valid||s_context_top!=top||s_context_height!=height) {
+    layer_set_frame(s_context_layer,GRect(0,top,FACE_WIDTH,height));
+    layer_set_bounds(s_context_layer,GRect(0,top-ACTIVITY_EXPANDED_TOP,FACE_WIDTH,height));
+  }
+  if(!s_context_geometry_valid||(s_context_height<=0)!=(height<=0))
+    layer_set_hidden(s_context_layer,height<=0);
+  s_context_top=top;s_context_height=height;s_context_geometry_valid=true;
   prv_dirty(s_context_layer);
   if(!(s_slide_active&&!s_layout_active))prv_dirty(s_background_layer);
 }
-static void prv_schedule_context_expiry(void) {
-  if(s_context_timer) {app_timer_cancel(s_context_timer);s_context_timer=NULL;}
-  const time_t now=time(NULL);
+static void prv_schedule_context_expiry(bool rebase) {
+  time_t now;uint16_t milliseconds;time_ms(&now,&milliseconds);
   if(s_native->activity_plan.cache.valid&&
       (int64_t)now>=(int64_t)s_native->activity_plan.cache.valid_until)
     memset(&s_native->activity_plan,0,sizeof(s_native->activity_plan));
   uint32_t next=halftone_context_prune(&s_context,now);
   const uint32_t activity_next=pav_state_prune(&s_activities,(uint32_t)now);
   if(activity_next&&(!next||activity_next<next))next=activity_next;
+  // Ordinary provider/phone updates often leave the same expiry in place.
+  // Keep the existing wakeup unless the earliest deadline changes. Refresh
+  // relative time on minute/focus events to handle wall-clock adjustments.
+  if(!rebase&&s_context_timer&&next==s_context_timer_deadline)return;
+  if(s_context_timer){app_timer_cancel(s_context_timer);s_context_timer=NULL;}
+  s_context_timer_deadline=0;
   if(next>(uint32_t)now) {
     const uint32_t seconds=next-(uint32_t)now;
-    s_context_timer=app_timer_register((seconds>3600?3600:seconds)*1000,prv_context_expired,NULL);
+    s_context_timer=app_timer_register((seconds>3600?3600:seconds)*1000-milliseconds,prv_context_expired,NULL);
+    if(s_context_timer)s_context_timer_deadline=next;
   }
 }
 static void prv_activity_clock_tick(void *context) {
@@ -785,7 +853,7 @@ static void prv_activity_clock_tick(void *context) {
 static void prv_context_expired(void *context) {
   (void)context;s_context_timer=NULL;
   if(s_background_layer)prv_dirty(s_background_layer);
-  prv_schedule_context_expiry();prv_apply_unobstructed_layout();
+  prv_schedule_context_expiry(false);prv_apply_unobstructed_layout();
 }
 
 static void prv_draw_drop(GContext *ctx,int cx,int cy,int radius,GColor color) {
@@ -872,9 +940,8 @@ static void prv_reading_band(WatchPose pose) {
 #else
 #define READING_WIDTH READING_CONTENT_WIDTH
 #endif
-static void prv_fit_reading_numbers(WatchPose pose) {
+static void prv_fit_reading_numbers(WatchPose pose,time_t now) {
   ReadingNumberInput input[2]={0};
-  const time_t now=time(NULL);
   if(s_has_complications)for(unsigned i=0;i<2;++i){
     const ComplicationSlot *slot=&s_complications.slots[i];
     char text[COMPLICATION_MAX_TEXT_BYTES+5],caption[COMPLICATION_MAX_LABEL_BYTES+16];
@@ -903,8 +970,9 @@ static void prv_fit_reading_numbers(WatchPose pose) {
   reading_number_pair(input,prv_round(pose.number_size),s_reading_numbers);
 #endif
 }
-static HalftoneView prv_view_once(WatchPose pose,int height) {
-  prv_fit_reading_numbers(pose);
+static HalftoneView prv_view_once(WatchPose pose,int height,const MusicTextMetrics dates[4],
+    time_t now,const PavCard *card) {
+  prv_fit_reading_numbers(pose,now);
   int first_height=0,second_ascent=0,second_descent=0;
   bool second_line=false;
   if(s_has_complications)for(unsigned i=0;i<2;++i) {
@@ -912,13 +980,13 @@ static HalftoneView prv_view_once(WatchPose pose,int height) {
     if(!complication_is_selected(slot))continue;
     char text[COMPLICATION_MAX_TEXT_BYTES+5],caption[COMPLICATION_MAX_LABEL_BYTES+16];
     ReadingParts parts;
-    const ReadingState state=reading_state(slot,time(NULL));
+    const ReadingState state=reading_state(slot,now);
     const bool value=state==READING_VALUE&&prv_slot_text(slot,text,sizeof(text));
     if(!value)snprintf(text,sizeof(text),"%s",reading_state_label(state,i18n_get_system_locale()));
     const bool numeric=value&&reading_parts(text,&parts);
     const unsigned kind=reading_semantic(slot,&parts,numeric);
     reading_caption(slot,kind,i,i18n_get_system_locale(),caption,sizeof(caption));
-    MusicTextMetrics first=prv_music_measure(NULL,text,s_type.secondary);
+    MusicTextMetrics first;
     const char *second=caption;
     bool has_second=caption[0]!=0,overflow=false;
     if(state==READING_VALUE&&(slot->flags&COMPLICATION_FLAG_BITMAP)&&!value) {
@@ -939,8 +1007,9 @@ static HalftoneView prv_view_once(WatchPose pose,int height) {
       const ReadingNumberLayout fit=s_reading_numbers[i];overflow=fit.overflow;
       first=fit.overflow?prv_music_measure(NULL,reading_overflow_label(i18n_get_system_locale()),s_type.secondary):
           prv_activity_clock_measure(NULL,text,fit.point);
-    } else if(first.width>READING_WIDTH&&!has_second) {
-      second=text;has_second=true;
+    } else {
+      first=prv_music_measure(NULL,text,s_type.secondary);
+      if(first.width>READING_WIDTH&&!has_second){second=text;has_second=true;}
     }
     /* Overflow can wrap just like a text-only value. Reserve its second
      * line before placing the clock/activity, using the same fit as paint. */
@@ -948,9 +1017,10 @@ static HalftoneView prv_view_once(WatchPose pose,int height) {
       second=reading_overflow_label(i18n_get_system_locale());has_second=true;
     }
     if(first.ascent+first.descent>first_height)first_height=first.ascent+first.descent;
-    if(has_second||reading_is_aged(slot,time(NULL))) {
+    const bool aged=reading_is_aged(slot,now);
+    if(has_second||aged) {
       MusicTextMetrics ink=prv_music_measure(NULL,second,s_type.secondary);
-      if(reading_is_aged(slot,time(NULL))&&ink.ascent<5)ink.ascent=5;
+      if(aged&&ink.ascent<5)ink.ascent=5;
       if(ink.ascent>second_ascent)second_ascent=ink.ascent;
       if(ink.descent>second_descent)second_descent=ink.descent;
       second_line=true;
@@ -961,29 +1031,41 @@ static HalftoneView prv_view_once(WatchPose pose,int height) {
   const float width=prv_vector_width(s_time_buffer,point);
   if(width>152)point*=152/width;
   const MusicTextMetrics clock=prv_activity_clock_measure(NULL,s_time_buffer,prv_round(point));
-  MusicTextMetrics dates[4];
-  for(unsigned i=0;i<4;++i)dates[i]=prv_music_measure(NULL,
-      i>=2?s_numeric_date_buffer:s_compact_date_buffer,
-      s_type.date+((i%2==0&&s_large_text_enabled)?2:0));
   int reserve=0;
-  const PavCard *card=prv_primary_activity();
   if(card) {
-    reserve=prv_activity_reserve(card,time(NULL));
+    reserve=prv_activity_reserve(card,(uint32_t)now);
     reserve=prv_round(reserve*watch_context_visibility(pose)*(1-watch_clamp(pose.peek)));
   }
 #ifdef PBL_ROUND
-  for(unsigned i=0;i<4;++i)dates[i]=prv_music_measure(NULL,s_numeric_date_buffer,s_type.date);
   if(pose.date_y<50)pose.date_y=50;
 #endif
   return halftone_supporting_view(pose,height,inset+2,s_text_shadow_enabled?1:0,
       reserve,clock,dates,first_height,second_ascent,second_descent,second_line);
 }
 static HalftoneView prv_view(WatchPose pose,int height) {
-  HalftoneView view=prv_view_once(pose,height);
+  // Date metrics don't change when settling the row geometry.
+  MusicTextMetrics dates[4];
 #ifdef PBL_ROUND
-  /* Widths can change when measured leading moves a row. Refit before paint;
-   * both homes still share one final numeric role. */
-  for(unsigned i=0;i<3;++i)view=prv_view_once(view.pose,height);
+  dates[0]=dates[1]=dates[2]=dates[3]=prv_music_measure(NULL,s_numeric_date_buffer,s_type.date);
+#else
+  dates[1]=prv_music_measure(NULL,s_compact_date_buffer,s_type.date);
+  dates[3]=prv_music_measure(NULL,s_numeric_date_buffer,s_type.date);
+  dates[0]=s_large_text_enabled?prv_music_measure(NULL,s_compact_date_buffer,s_type.date+2):dates[1];
+  dates[2]=s_large_text_enabled?prv_music_measure(NULL,s_numeric_date_buffer,s_type.date+2):dates[3];
+#endif
+  // Use one snapshot of freshness and selection throughout this paint.
+  const time_t now=time(NULL);
+  const PavCard *card=prv_primary_activity_at((uint32_t)now);
+  HalftoneView view=prv_view_once(pose,height,dates,now,card);
+#ifdef PBL_ROUND
+  /* Widths can change when leading moves a row. Continue up to the original
+   * four attempts, but identical input positions give the same next view. */
+  for(unsigned i=0;i<3;++i){
+    if(pose.row_y==view.pose.row_y&&pose.label_y==view.pose.label_y&&
+       pose.clock_y==view.pose.clock_y&&pose.date_y==view.pose.date_y)break;
+    pose=view.pose;
+    view=prv_view_once(pose,height,dates,now,card);
+  }
 #endif
   return view;
 }
@@ -1026,8 +1108,8 @@ static int prv_reading_text(GContext *ctx,const char *text,int center,const Watc
   if(complete&&!lines.complete)return 0;
   for(int i=0;i<lines.count;++i) {
     const char *line=lines.text[i];
-    const int ascent=body_text_ascent(line,s_type.secondary);
-    const int descent=body_text_descent(line,s_type.secondary);
+    const BodyTextExtents ink=body_text_extents(line,s_type.secondary);
+    const int ascent=ink.ascent,descent=ink.descent;
     const int baseline=i?second:prv_round(p->row_y+(ascent-descent)/2.0f);
     if(baseline+descent>prv_reading_height()-2)return 0;
     prv_text(ctx,line,s_type.secondary,center-READING_WIDTH/2,baseline,
@@ -1075,7 +1157,8 @@ static void prv_draw_reading(GContext *ctx,unsigned index,const WatchPose *p) {
       if(layout.icon) {prv_draw_symbol(ctx,slot,prv_round(x+icon_size/2.0f),prv_round(p->row_y),icon_size,kind);x+=icon_size+READING_ICON_GAP;}
       MusicTextMetrics ink=prv_activity_clock_measure(NULL,number,layout.point);
       if(!layout.unit_below&&parts.unit[0]) {
-        const int ascent=body_text_ascent(parts.unit,s_type.secondary),descent=body_text_descent(parts.unit,s_type.secondary);
+        const BodyTextExtents unit_ink=body_text_extents(parts.unit,s_type.secondary);
+        const int ascent=unit_ink.ascent,descent=unit_ink.descent;
         if(ascent>ink.ascent)ink.ascent=ascent;
         if(descent>ink.descent)ink.descent=descent;
       }
@@ -1112,12 +1195,15 @@ static void prv_draw_reading(GContext *ctx,unsigned index,const WatchPose *p) {
   if(!second_line&&caption[0])prv_reading_caption(ctx,caption,reading_qualifier(slot,kind,locale),center,p);
   if(aged)prv_age_mark(ctx,center,p);
 }
+static bool prv_watch_battery_warning(BatteryChargeState charge) {
+  return charge.charge_percent<=10&&!charge.is_charging;
+}
 static void prv_draw_status(GContext *ctx,WatchPose p) {
   if(!s_show_status)return;
   const int y=prv_round(watch_lerp(watch_lerp(115,45,watch_clamp(p.context)),104,p.peek));
   int x=25;graphics_context_set_stroke_color(ctx,prv_warning_color());
   graphics_context_set_fill_color(ctx,prv_warning_color());graphics_context_set_stroke_width(ctx,1);
-  if(s_battery.charge_percent<=10&&!s_battery.is_charging) {
+  if(prv_watch_battery_warning(s_battery)) {
     xoce_ui_draw_content_icon(ctx,XOCE_ICON_BATTERY,GPoint(x+5,y+5),12,prv_warning_color());x+=12;
   }
   if(wfc_phone_status_fresh(&s_context,time(NULL))) {
@@ -1153,6 +1239,17 @@ static void prv_draw_date(GContext *ctx,HalftoneView view) {
 #endif
 }
 #ifdef PBL_ROUND
+#define ROUND_DOT_COUNT(radius) ((((radius) * 628 + DOT_SPACING * 50) / (DOT_SPACING * 100) + 2) / 4 * 4)
+enum { ROUND_DOT_CAPACITY = ROUND_DOT_COUNT(FACE_WIDTH / 2 - 1) };
+static GPoint s_round_dot_offsets[DEPTH_DOT_TRANSITION_STEPS][ROUND_DOT_CAPACITY];
+static bool s_round_dot_ready[DEPTH_DOT_TRANSITION_STEPS];
+
+static GPoint prv_round_dot_offset(int radius,int count,int ring,int i) {
+  const int angle=TRIG_MAX_ANGLE*i/count+(ring%2?TRIG_MAX_ANGLE/(2*count):0);
+  return GPoint(radius*sin_lookup(angle)/TRIG_MAX_RATIO,
+                -(radius*cos_lookup(angle)/TRIG_MAX_RATIO));
+}
+
 /* The original halftone depth/radius sequence follows the circular display. */
 static void prv_draw_round_border(Layer *layer,GContext *ctx) {
   const GRect bounds=layer_get_bounds(layer);
@@ -1166,16 +1263,52 @@ static void prv_draw_round_border(Layer *layer,GContext *ctx) {
   const GPoint center=GPoint(bounds.size.w/2,bounds.size.h/2);
   for(int ring=0;ring<steps;++ring) {
     const int radius=bounds.size.w/2-1-depths[ring];
-    const int count=((radius*628+DOT_SPACING*50)/(DOT_SPACING*100)+2)/4*4;
-    for(int i=0;i<count;++i) {
-      const int angle=TRIG_MAX_ANGLE*i/count+(ring%2?TRIG_MAX_ANGLE/(2*count):0);
-      const GPoint point=GPoint(center.x+radius*sin_lookup(angle)/TRIG_MAX_RATIO,
-          center.y-radius*cos_lookup(angle)/TRIG_MAX_RATIO);
-      graphics_fill_circle(ctx,point,radii[ring]);
+    const int count=ROUND_DOT_COUNT(radius);
+    // Both optical modes share these three outer rings. Keep the exact SDK
+    // coordinates across redraws; clipping/palettes only affect the paint.
+    // The full-size Round 2 width is the sole cache key. Other widths fall
+    // back to the original formula; height is just the center translation.
+    if(bounds.size.w==FACE_WIDTH) {
+      GPoint *const offsets=s_round_dot_offsets[ring];
+      if(!s_round_dot_ready[ring]) {
+        for(int i=0;i<count;++i)offsets[i]=prv_round_dot_offset(radius,count,ring,i);
+        s_round_dot_ready[ring]=true;
+      }
+      for(int i=0;i<count;++i)
+        graphics_fill_circle(ctx,GPoint(center.x+offsets[i].x,center.y+offsets[i].y),radii[ring]);
+    } else {
+      for(int i=0;i<count;++i) {
+        const GPoint offset=prv_round_dot_offset(radius,count,ring,i);
+        graphics_fill_circle(ctx,GPoint(center.x+offset.x,center.y+offset.y),radii[ring]);
+      }
     }
   }
 }
 #endif
+static void prv_draw_rain_glance(GContext *ctx,const RainGlance *rain,int baseline) {
+  const int point=prv_point(s_type.secondary>16?16:s_type.secondary);
+  const int center=FACE_WIDTH/2;
+  const GColor ink=prv_accent_color();
+  const GColor dim={.argb=reading_secondary_ink(s_text_color.argb,s_background_color.argb)};
+  prv_draw_drop(ctx,center-66,baseline-11,6,ink);
+  for(unsigned i=0;i<RAIN_VISIBLE;i++){
+    const unsigned chance=rain->chance[i];
+    const int x=center-33+40*(int)i;
+    char text[6];
+    if(chance==RAIN_UNKNOWN)snprintf(text,sizeof(text),"–");
+    else {
+      snprintf(text,sizeof(text),"%u%%",chance);
+      const unsigned filled=(chance+24)/25;
+      graphics_context_set_stroke_width(ctx,1);
+      for(unsigned j=0;j<4;j++){
+        const GPoint dot=GPoint(x-9+(int)j*6,baseline-point-1);
+        if(j<filled){graphics_context_set_fill_color(ctx,ink);graphics_fill_circle(ctx,dot,2);}
+        else {graphics_context_set_stroke_color(ctx,dim);graphics_draw_circle(ctx,dot,1);}
+      }
+    }
+    prv_text(ctx,text,point,x-21,baseline,42,s_text_color,GTextAlignmentCenter);
+  }
+}
 static void prv_draw_background(Layer *layer,GContext *ctx) {
   const GRect bounds=layer_get_unobstructed_bounds(s_window_layer);
 #ifndef PBL_ROUND
@@ -1192,7 +1325,18 @@ static void prv_draw_background(Layer *layer,GContext *ctx) {
 #else
   prv_draw_round_border(layer,ctx);
 #endif
-  const HalftoneView view=prv_view(halftone_pose_at_height(s_pose,bounds.size.h,s_large_text_enabled),bounds.size.h);
+  RainGlance rain;
+  const bool show_rain=s_hourly_rain.base&&!s_layout_active&&!s_peek_transition&&
+      s_pose.context<.001f&&bounds.size.h>=FULL_LAYOUT_HEIGHT&&
+      rain_glance(&s_hourly_rain,(uint32_t)time(NULL),&rain);
+  const int rain_baseline=FULL_LAYOUT_HEIGHT-(s_depth_effect_enabled?30:23);
+  const WatchPose pose=halftone_pose_at_height(s_pose,bounds.size.h,s_large_text_enabled);
+  HalftoneView view=prv_view(pose,bounds.size.h);
+  if(show_rain&&view.reading_bottom>rain_baseline-25) {
+    const int inset=s_depth_effect_enabled?25:18;
+    const int reserve=bounds.size.h-inset-(rain_baseline-25);
+    view=prv_view(pose,bounds.size.h-reserve);
+  }
   const WatchPose p=view.pose;
   float point=p.clock_size,width=prv_vector_width(s_time_buffer,point);
   #ifdef PBL_ROUND
@@ -1206,11 +1350,12 @@ static void prv_draw_background(Layer *layer,GContext *ctx) {
   prv_vector(ctx,s_time_buffer,p.clock_x-width/2,p.clock_y,point,s_text_color);
   prv_draw_date(ctx,view);
   prv_draw_reading(ctx,0,&p);prv_draw_reading(ctx,1,&p);prv_draw_status(ctx,p);
+  if(show_rain&&view.reading_bottom<=rain_baseline-24)prv_draw_rain_glance(ctx,&rain,rain_baseline);
 }
 static MusicTextMetrics prv_music_measure(void *context,const char *text,int point) {
   (void)context;point=prv_point(point);
-  return (MusicTextMetrics){prv_measure(text,point).w,body_text_ascent(text,point),
-      body_text_descent(text,point)};
+  const BodyTextExtents ink=body_text_extents(text,point);
+  return (MusicTextMetrics){prv_measure(text,point).w,ink.ascent,ink.descent};
 }
 static void prv_activity_reset(void) {
   s_native->activity_identity[0]=0;
@@ -1309,10 +1454,15 @@ static int prv_footer_point(const char *text) {
  * used below. Optional labels are already bounded by the formatter. */
 static int prv_activity_reserve(const PavCard *card,uint32_t now) {
   char text[ACTIVITY_LINE_BYTES];
-  pav_format_item(card,&card->main,now,s_phone_connected,text,sizeof(text));
-  MusicTextMetrics ink=prv_music_measure(NULL,text,s_type.body);
-  int reserve=(card->main.type==PAV_VALUE||card->main.type==PAV_CLOCK)?26:ink.ascent+ink.descent;
-  ink=prv_music_measure(NULL,"ÁgjČ",s_type.footer);
+  int reserve=26;
+  // Clock and scalar poses always reserve the fixed numeric height; neither
+  // formatting the current value nor measuring body ink affects this result.
+  if(card->main.type!=PAV_VALUE&&card->main.type!=PAV_CLOCK) {
+    pav_format_item(card,&card->main,now,s_phone_connected,text,sizeof(text));
+    const MusicTextMetrics main_ink=prv_music_measure(NULL,text,s_type.body);
+    reserve=main_ink.ascent+main_ink.descent;
+  }
+  const MusicTextMetrics ink=prv_music_measure(NULL,"ÁgjČ",s_type.footer);
   int footer=ink.ascent+ink.descent+4;if(footer<28)footer=28;
   if(card->source_state==PAV_PAUSED&&card->presentation!=PAV_PRESENTATION_MEDIA&&
       card->main.type!=PAV_TEXT&&pav_datum_visible(card,&card->support,now,s_phone_connected)&&
@@ -1413,10 +1563,18 @@ static void __attribute__((noinline)) prv_prepare_activity_at(const PavCard *car
     const unsigned selected=out->alternate->compact_item?1:0;
     const bool glyph=out->alternate->directions[selected]||out->alternate->identity_symbol||
         ((out->alternate->flags&PAV_HAS_IMAGE)&&out->alternate->presentation!=PAV_PRESENTATION_MEDIA);
-    if(!pav_datum_visible(out->alternate,datum,now,s_phone_connected)||
-        !prv_activity_line(out->alternate,datum,now,secondary_width-(glyph?32:0),false,
-            out->alternate->source_state==PAV_PAUSED?reading_language(i18n_get_system_locale())->paused:NULL,
-            pav_qualifier(out->alternate),out->secondary,sizeof(out->secondary)))out->alternate=NULL;
+    if(!pav_datum_visible(out->alternate,datum,now,s_phone_connected))out->alternate=NULL;
+    else {
+      const char *paused=out->alternate->source_state==PAV_PAUSED?language->paused:NULL;
+      const char *qualifier=pav_qualifier(out->alternate);
+      if(!prv_activity_line(out->alternate,datum,now,secondary_width-(glyph?32:0),false,
+            paused,qualifier,out->secondary,sizeof(out->secondary))) {
+        out->secondary_pause=activity_compact_pause_mark(out->alternate)&&
+            prv_activity_line(out->alternate,datum,now,secondary_width-32,false,NULL,
+                qualifier,out->secondary,sizeof(out->secondary));
+        if(!out->secondary_pause)out->alternate=NULL;
+      }
+    }
   }
   const bool scalar=card->main.type==PAV_VALUE;
   out->numeric=scalar&&reading_parts(out->main,&out->number)&&activity_simple_unit(out->number.unit)&&
@@ -1477,8 +1635,12 @@ static void __attribute__((noinline)) prv_prepare_activity_at(const PavCard *car
     }
     layout_role="";
   }
-  const int secondary_height=prv_music_measure(NULL,out->secondary,s_type.secondary).ascent+
-      prv_music_measure(NULL,out->secondary,s_type.secondary).descent+4;
+  const MusicTextMetrics secondary_ink=out->alternate?
+      prv_music_measure(NULL,out->secondary,s_type.secondary):(MusicTextMetrics){0};
+  // Reserve the band using the same baseline reference as the layout, not
+  // the measured string's ascent. A large descender must clear the divider.
+  const int secondary_height=out->alternate?
+      4+prv_music_measure(NULL,"Ag",s_type.secondary).ascent+secondary_ink.descent:0;
 #ifdef PBL_ROUND
   const int bottom=footer_bottom;
   const int inset=footer_inset;
@@ -1503,7 +1665,7 @@ static void __attribute__((noinline)) prv_prepare_activity_at(const PavCard *car
       card->source_state==PAV_PAUSED||fold_support);
 #endif
   out->layout.secondary_baseline=activity_centered_baseline(top,
-      out->layout.secondary_height,prv_music_measure(NULL,out->secondary,s_type.secondary));
+      out->layout.secondary_height,secondary_ink);
   if(scalar&&card->directions[0]){
 #ifdef PBL_ROUND
     out->layout.left=out->layout.content_left+40;out->layout.width=out->layout.content_width-40;
@@ -1534,7 +1696,7 @@ static void prv_activity_clock_schedule(void) {
   const PavCard *card=prv_primary_activity();bool needed=false;
   if(card&&s_app_focused&&s_window_layer&&!s_peek_transition&&!s_layout_active&&!s_slide_active&&
       layer_get_unobstructed_bounds(s_window_layer).size.h>=FULL_LAYOUT_HEIGHT&&
-      watch_context_visibility(prv_current_pose())>0.72f) {
+      watch_context_visibility(s_pose)>0.72f) {
     prv_prepare_activity(card,(uint32_t)time(NULL),&s_native->activity_plan);
     needed=s_native->activity_plan.needs_tick;
   }
@@ -1637,23 +1799,36 @@ static void prv_draw_activity(GContext *ctx,const PavCard *card,int y) {
   if(layout->secondary&&plan->alternate) {
     graphics_context_set_stroke_color(ctx,prv_muted_text(1));
     graphics_context_set_stroke_width(ctx,1);
-    graphics_draw_line(ctx,GPoint(layout->content_left,y+layout->top+28),GPoint(layout->content_left+layout->content_width,y+layout->top+28));
+    const int divider=y+activity_secondary_divider(layout);
+    graphics_draw_line(ctx,GPoint(layout->content_left,divider),GPoint(layout->content_left+layout->content_width-1,divider));
     const PavCard *other=plan->alternate;const unsigned selected=other->compact_item?1:0;
     const bool bitmap=(other->flags&PAV_HAS_IMAGE)&&other->presentation!=PAV_PRESENTATION_MEDIA&&!other->directions[selected];
-    const bool glyph=bitmap||other->directions[selected]||other->identity_symbol;
+    const bool glyph=bitmap||other->directions[selected]||other->identity_symbol||plan->secondary_pause;
     const int left=layout->content_left+(glyph?32:0);
-    if(bitmap)prv_draw_activity_image(ctx,other,layout->content_left,y+layout->top+1,24);
+    if(plan->secondary_pause) {
+      // Fixed content glyph: the same two pause bars as a transport control,
+      // without linking a whole action bar into this watchface.
+      const int top=y+layout->top+5;
+      graphics_context_set_fill_color(ctx,prv_accent_color());
+      graphics_fill_rect(ctx,GRect(layout->content_left+6,top,4,16),0,GCornerNone);
+      graphics_fill_rect(ctx,GRect(layout->content_left+14,top,4,16),0,GCornerNone);
+    } else if(bitmap)prv_draw_activity_image(ctx,other,layout->content_left,y+layout->top+1,24);
     else if(glyph)prv_activity_symbol(ctx,other->identity_symbol,other->directions[selected],layout->content_left,
         y+layout->top+1,24);
     prv_text(ctx,plan->secondary,s_type.secondary,left,y+layout->secondary_baseline,layout->content_left+layout->content_width-left,
         prv_muted_text(1),GTextAlignmentLeft);
   }
 }
+static void prv_suspend_presentation(void) {
+  if(s_presentation_timer){app_timer_cancel(s_presentation_timer);s_presentation_timer=NULL;}
+  s_native->navigation.pending=false;
+}
 static void prv_presentation_refresh(void *context) {
   (void)context;s_presentation_timer=NULL;
+  if(!s_phone_connected||!s_transport_ready){prv_suspend_presentation();return;}
   if(!s_app_focused)return;
   const PavCard *card=prv_primary_activity();
-  const WatchPose pose=prv_current_pose();
+  const WatchPose pose=prv_unfitted_pose();
   const ActivityPlan *plan=&s_native->activity_plan;
   const uint32_t now=(uint32_t)time(NULL);
   // A heartbeat confirms the last actual draw only while its exact plan is
@@ -1665,6 +1840,7 @@ static void prv_presentation_refresh(void *context) {
   else if(s_context_layer)prv_dirty(s_context_layer);
 }
 static void prv_note_presentation(const PavCard *card,bool stable) {
+  if(!s_phone_connected||!s_transport_ready){prv_suspend_presentation();return;}
   uint8_t primary=ACTIVITY_NAV_ABSENT,secondary=ACTIVITY_NAV_ABSENT;uint32_t expiry=0;
   const uint32_t now=(uint32_t)time(NULL);
   ActivityPlan *plan=&s_native->activity_plan;
@@ -1689,7 +1865,7 @@ static void prv_note_presentation(const PavCard *card,bool stable) {
     s_presentation_timer=app_timer_register(ACTIVITY_NAV_REFRESH_SECONDS*1000,prv_presentation_refresh,NULL);
 }
 static void prv_draw_context(Layer *layer,GContext *ctx) {
-  (void)layer;const WatchPose p=prv_current_pose();
+  (void)layer;const WatchPose p=prv_unfitted_pose();
   const float reveal=watch_smooth((watch_context_visibility(p)-0.72f)/0.28f);
   const int y=-ACTIVITY_EXPANDED_TOP+prv_round(12*(1-reveal));
   const PavCard *activity=prv_primary_activity();
@@ -1697,7 +1873,7 @@ static void prv_draw_context(Layer *layer,GContext *ctx) {
   else memset(&s_native->activity_plan,0,sizeof(s_native->activity_plan));
   if(s_slide_active) {
     graphics_context_set_fill_color(ctx,s_background_color);
-    const int radius=3-(int)(s_slide_amount*3);
+    const int radius=prv_dissolve_radius();
     if(radius>0)for(int yy=prv_activity_top();yy<208;yy+=8)
       for(int xx=28;xx<176;xx+=8)graphics_fill_circle(ctx,GPoint(xx,yy+y),radius);
   }
@@ -1715,7 +1891,8 @@ static void prv_update_clock(void) {
   watch_layout_abbreviate(day,s_weekday_buffer,sizeof(s_weekday_buffer),3);
   const unsigned day_number=(unsigned)current->tm_mday,month=(unsigned)current->tm_mon+1;
   if(day_number<1||day_number>31||month<1||month>12)return;
-  snprintf(s_numeric_date_buffer,sizeof(s_numeric_date_buffer),"%u.%u.",day_number,month);
+  if(s_date_format==DISPLAY_MONTH_DAY)snprintf(s_numeric_date_buffer,sizeof(s_numeric_date_buffer),"%u/%u",month,day_number);
+  else snprintf(s_numeric_date_buffer,sizeof(s_numeric_date_buffer),"%u.%u.",day_number,month);
   snprintf(s_compact_date_buffer,sizeof(s_compact_date_buffer),"%s · %s",s_weekday_buffer,s_numeric_date_buffer);
   if(s_background_layer)prv_dirty(s_background_layer);
   // Minute/date changes need the background only. Repaint a static activity
@@ -1743,7 +1920,9 @@ static void prv_send_clock_format(void) {
 }
 
 static void prv_send_presentation(void) {
-  if(!s_transport_ready||!s_phone_connected||!s_native->navigation.pending)return;
+  if(!s_transport_ready||!s_phone_connected||!s_native->navigation.pending||
+      s_native->navigation.session!=s_session.token||
+      s_native->navigation.view!=s_activities.snapshot.view_sequence)return;
   DictionaryIterator *iterator=NULL;
   if(app_message_outbox_begin(&iterator)!=APP_MSG_OK||!iterator)return;
   uint8_t bytes[ACTIVITY_NAV_BYTES];activity_navigation_encode(&s_native->navigation,bytes);
@@ -1753,8 +1932,8 @@ static void prv_send_presentation(void) {
     s_outbox_presentation=false;s_native->navigation.pending=true;
   }
 }
-static void prv_request_complications(void) {
-  if(!s_transport_ready)return;
+static void prv_request_complications(bool force_baseline) {
+  if(!s_transport_ready||(!force_baseline&&!s_phone_connected))return;
   DictionaryIterator *iterator;
   const AppMessageResult result = app_message_outbox_begin(&iterator);
   if (result != APP_MSG_OK || iterator == NULL) {
@@ -1762,8 +1941,10 @@ static void prv_request_complications(void) {
     return;
   }
   dict_write_uint8(iterator, MESSAGE_KEY_REQUEST_COMPLICATIONS, 1);
-  dict_write_uint32(iterator, MESSAGE_KEY_REQUEST_CONTEXT, halftone_context_request_marker(&s_session));
-  dict_write_uint32(iterator, MESSAGE_KEY_REQUEST_ACTIVITIES, s_session.token);
+  if(force_baseline||s_session.rebaseline||s_session.awaiting_baseline)
+    dict_write_uint32(iterator,MESSAGE_KEY_REQUEST_CONTEXT,halftone_context_request_marker(&s_session));
+  if(force_baseline||!s_activities.last_sequence)
+    dict_write_uint32(iterator,MESSAGE_KEY_REQUEST_ACTIVITIES,s_session.token);
   dict_write_uint8(iterator, MESSAGE_KEY_CLOCK_FORMAT, clock_is_24h_style()?24:12);
   s_outbox_format_only=false;
   const AppMessageResult sent = app_message_outbox_send();
@@ -1775,11 +1956,12 @@ static void prv_request_complications(void) {
 
 static void prv_startup_request(void *context) {
   s_startup_timer = NULL;
-  prv_request_complications();
+  prv_request_complications(true);
 }
 
 static void prv_phone_connection_changed(bool connected) {
   if (!wfc_readings_connection_changed(&s_core, connected)) { return; }
+  s_plain_live_readings=false;prv_suspend_presentation();
   halftone_context_session_reset(&s_session,&s_context,connected);
   // Native public timers retain their original deadline as unconfirmed while
   // disconnected. Reconnect creates a new generation before accepting packets.
@@ -1789,9 +1971,9 @@ static void prv_phone_connection_changed(bool connected) {
   s_seen_burst=0;
   s_private_rebaseline=false;
   if(s_background_layer)prv_dirty(s_background_layer);
-  prv_schedule_context_expiry();
+  prv_schedule_context_expiry(false);
   prv_apply_unobstructed_layout();
-  if(connected)prv_display_reply(&s_native->display,DISPLAY_APPLIED,DISPLAY_HELLO);
+  if(connected)prv_display_reply(&s_native->display,DISPLAY_APPLIED,DISPLAY_HELLO,false);
   if (connected&&s_transport_ready) {
     persist_write_int(PERSIST_KEY_CONTEXT_SESSION, (int32_t)s_session.token);
     if (s_startup_timer != NULL) { app_timer_cancel(s_startup_timer); }
@@ -1800,20 +1982,19 @@ static void prv_phone_connection_changed(bool connected) {
 }
 
 static void prv_battery_changed(BatteryChargeState charge) {
-  s_battery = charge;
-  if(s_background_layer)prv_dirty(s_background_layer);
+  const bool changed=prv_watch_battery_warning(s_battery)!=prv_watch_battery_warning(charge);
+  s_battery=charge;
+  if(changed&&s_show_status)prv_dirty(s_background_layer);
 }
 
 static void prv_tick_handler(struct tm *tick_time, TimeUnits units_changed) {
   const bool request_due = wfc_readings_tick(&s_core, time(NULL));
   prv_update_clock();
   prv_apply_colors();
-  // One request on the freshness transition; denied/unavailable slots do not
-  // cause a polling loop. Provider refresh policies belong to the phone host.
-  if (request_due) {
-    prv_request_complications();
-  }
-  prv_schedule_context_expiry();
+  // Refresh readings without rebinding healthy independent activity/context
+  // sources. A missing baseline still gets the original recovery fields.
+  if(request_due)prv_request_complications(false);
+  prv_schedule_context_expiry(true);
 }
 
 
@@ -1834,7 +2015,8 @@ static void prv_unobstructed_area_did_change(void *context) {
   prv_sync_layers();
 }
 static void prv_apply_colors(void) {
-  const bool night=s_native->display.value[DISPLAY_MODE]==DISPLAY_QUIET?quiet_time_is_active():s_native->display.value[DISPLAY_MANUAL]!=0;
+  const uint32_t mode=s_native->display.value[DISPLAY_MODE];
+  const bool night=mode==DISPLAY_QUIET?quiet_time_is_active():xoce_ui_system_theme_dark(s_system_theme,mode==DISPLAY_FOLLOW,s_native->display.value[DISPLAY_MANUAL]!=0);
   const GColor *palette=night?s_night_colors:s_day_colors;
   if(s_background_color.argb==palette[0].argb&&s_text_color.argb==palette[1].argb&&
       s_accent_color.argb==palette[2].argb)return;
@@ -1843,16 +2025,28 @@ static void prv_apply_colors(void) {
   prv_sync_layers();
 }
 
+static void prv_system_theme_changed(bool dark) {
+  if(s_system_theme.dark==dark)return;
+  s_system_theme.dark=dark;
+  if(s_native&&s_native->display.value[DISPLAY_MODE]==DISPLAY_FOLLOW)prv_apply_colors();
+}
+
 static void prv_send_display(void){
   if(!s_transport_ready||!s_phone_connected||!s_native->display_pending||s_native->display_attempts>=3)return;
   DictionaryIterator *out;if(app_message_outbox_begin(&out)!=APP_MSG_OK)return;
   ++s_native->display_attempts;
-  dict_write_data(out,MESSAGE_KEY_DISPLAY_PREFERENCES_RESULT,s_native->display_reply,DISPLAY_BYTES);
+  dict_write_data(out,MESSAGE_KEY_DISPLAY_PREFERENCES_RESULT,s_native->display_reply,s_native->display_reply_length);
   s_native->outbox_display=true;s_native->display_pending=false;s_native->display_flight=s_native->display_generation;
   if(app_message_outbox_send()!=APP_MSG_OK){s_native->outbox_display=false;s_native->display_pending=true;}
 }
-static void prv_display_reply(const DisplayPreferences *v,uint8_t status,uint8_t flags){
-  display_encode(v,status,flags,s_native->display_reply);++s_native->display_generation;
+static void prv_display_reply(const DisplayPreferences *v,uint8_t status,uint8_t flags,bool legacy){
+  display_encode(v,status,flags,s_native->display_reply);
+  s_native->display_reply_length=legacy?DISPLAY_LEGACY_BYTES:DISPLAY_BYTES;
+  if(legacy){
+    s_native->display_reply[0]=1;
+    s_native->display_reply[1]=DISPLAY_LEGACY_FIELDS;
+  }
+  ++s_native->display_generation;
   s_native->display_attempts=0;s_native->display_pending=true;prv_send_display();
 }
 static void prv_display_apply(const DisplayPreferences *v){
@@ -1862,7 +2056,7 @@ static void prv_display_apply(const DisplayPreferences *v){
   if(type.body!=s_type.body||memcmp(v->value+DISPLAY_LARGE,s_native->display.value+DISPLAY_LARGE,4*sizeof(uint32_t))){s_native->activity_plan.cache.valid=false;s_native->activity_plan.cache.drawn=false;}
   s_native->display=*v;
   for(unsigned i=0;i<3;++i){s_day_colors[i]=GColorFromHEX(v->value[i]);s_night_colors[i]=GColorFromHEX(v->value[3+i]);}
-  s_clock_format=(uint8_t)v->value[DISPLAY_CLOCK];s_show_status=v->value[DISPLAY_STATUS];s_animations_enabled=v->value[DISPLAY_ANIMATIONS];s_vibration=(uint8_t)v->value[DISPLAY_VIBRATION];
+  s_clock_format=(uint8_t)v->value[DISPLAY_CLOCK];s_date_format=(uint8_t)v->value[DISPLAY_DATE];s_show_status=v->value[DISPLAY_STATUS];s_animations_enabled=v->value[DISPLAY_ANIMATIONS];s_vibration=(uint8_t)v->value[DISPLAY_VIBRATION];
   s_large_text_enabled=v->value[DISPLAY_LARGE];s_depth_effect_enabled=v->value[DISPLAY_DEPTH];
   s_text_shadow_enabled=v->value[DISPLAY_SHADOW];s_panel_transitions=v->value[DISPLAY_PANEL];
   s_type=type;
@@ -1881,7 +2075,7 @@ static void prv_focus_did_change(bool focused) {
     // transition for content that changed beneath a system window. Refresh
     // clock/palette before the first visible paint after a minute boundary.
     s_app_focused=false;
-    prv_schedule_context_expiry();prv_apply_unobstructed_layout();
+    prv_schedule_context_expiry(true);prv_apply_unobstructed_layout();
     s_app_focused=true;
     prv_update_clock();prv_apply_colors();
     prv_sync_layers();prv_activity_clock_schedule();
@@ -1905,6 +2099,18 @@ static uint32_t prv_context_request_value(const Tuple *marker) {
 }
 
 static void prv_inbox_received(DictionaryIterator *iterator, void *context) {
+  const Tuple *rain=dict_find(iterator,MESSAGE_KEY_HOURLY_RAIN_DATA);
+  if(rain) {
+    HourlyRain candidate;
+    if(rain->type==TUPLE_BYTE_ARRAY&&
+        rain_decode(&candidate,rain->value->data,rain->length,(uint32_t)time(NULL))&&
+        memcmp(&candidate,&s_hourly_rain,sizeof(candidate))) {
+      s_hourly_rain=candidate;
+      prv_dirty(s_background_layer);
+    }
+    return;
+  }
+
   bool layout_changed=false,clock_changed=false,background_changed=false;
   Tuple *activity_data=dict_find(iterator,MESSAGE_KEY_ACTIVITY_DATA);
   const uint32_t activity_request=prv_context_request_value(dict_find(iterator,MESSAGE_KEY_REQUEST_ACTIVITIES));
@@ -1920,7 +2126,7 @@ static void prv_inbox_received(DictionaryIterator *iterator, void *context) {
     pav_state_receive(&s_activities,activity_data->type==TUPLE_BYTE_ARRAY?activity_data->value->data:NULL,
         activity_data->type==TUPLE_BYTE_ARRAY?activity_data->length:0,(uint32_t)time(NULL));
     memset(&s_native->activity_plan,0,sizeof(s_native->activity_plan));
-    prv_schedule_context_expiry();
+    prv_schedule_context_expiry(false);
   }
   Tuple *context_data = dict_find(iterator, MESSAGE_KEY_CONTEXT_DATA);
   const uint32_t marker_value = prv_context_request_value(dict_find(iterator, MESSAGE_KEY_REQUEST_CONTEXT));
@@ -1929,6 +2135,7 @@ static void prv_inbox_received(DictionaryIterator *iterator, void *context) {
     // PKJS may become ready after the first native request was acknowledged.
     // A new phone process starts a fresh event sequence and native session.
     halftone_context_session_reset(&s_session,&s_context,true);pav_state_set_session(&s_activities,s_session.token);
+    s_plain_live_readings=false;prv_suspend_presentation();
     persist_write_int(PERSIST_KEY_CONTEXT_SESSION,(int32_t)s_session.token);
     s_seen_burst=0;
     prv_private_clear();s_private_rebaseline=true;
@@ -1942,7 +2149,10 @@ static void prv_inbox_received(DictionaryIterator *iterator, void *context) {
         bytes ? context_data->length : 0, marker_value);
     if(accepted && marker_value==s_session.token)s_private_rebaseline=false;
     if(!accepted){prv_private_clear();layout_changed=true;}
-    background_changed=memcmp(&previous,&s_context,sizeof(previous))!=0;
+    const time_t status_now=time(NULL);
+    const bool warning=wfc_phone_status_fresh(&s_context,status_now);
+    background_changed|=s_show_status&&
+        (previous.ready!=warning||wfc_phone_status_fresh(&previous,status_now)!=warning);
     ContextEffects effects;
     const Tuple *state=dict_find(iterator,MESSAGE_KEY_CONTEXT_STATE);
     const bool valid=accepted&&state&&state->type==TUPLE_BYTE_ARRAY&&
@@ -1953,28 +2163,39 @@ static void prv_inbox_received(DictionaryIterator *iterator, void *context) {
             &s_seen_burst,s_vibration,quiet_time_is_active())) {
       if(s_vibration==1)vibes_short_pulse();else vibes_double_pulse();
     }
-    prv_schedule_context_expiry();
+    prv_schedule_context_expiry(false);
   }
   Tuple *data = dict_find(iterator, MESSAGE_KEY_COMPLICATION_DATA);
   if (data != NULL) {
-    background_changed=true;layout_changed=true;
-    s_native->activity_plan.cache.valid=false;
-    const bool bytes = data->type == TUPLE_BYTE_ARRAY;
-    if (wfc_readings_receive(&s_core, bytes ? data->value->data : NULL,
-        bytes ? data->length : 0, time(NULL))) {
-      prv_remove_legacy_data();
+    const bool bytes=data->type==TUPLE_BYTE_ARRAY;
+    const uint8_t *input=bytes?data->value->data:NULL;
+    const size_t length=bytes?data->length:0;
+    const time_t now=time(NULL);
+    if(!prv_plain_reading_replay(input,length,now)) {
+      background_changed=true;layout_changed=true;
+      s_native->activity_plan.cache.valid=false;
+      s_reading_cache_write_failed=false;
+      const bool valid=wfc_readings_receive(&s_core,input,length,now);
+      s_plain_live_readings=valid&&!s_reading_cache_write_failed&&length==s_core.complication_packet_length&&
+          !memcmp(input,s_core.complication_packet,length);
+      if(valid) {
+        prv_remove_legacy_data();
+      }
     }
   }
   DisplayPreferences next=s_native->display;bool changed=false;
   Tuple *request=dict_find(iterator,MESSAGE_KEY_DISPLAY_PREFERENCES);uint8_t status=0,flags=0;
   bool valid=false;
-  if(request)valid=request->type==TUPLE_BYTE_ARRAY&&display_decode(request->value->data,request->length,&next,&status,&flags)&&next.revision&&!status&&!flags;
+  if(request) {
+    valid=request->type==TUPLE_BYTE_ARRAY&&display_decode(request->value->data,request->length,&next,&status,&flags)&&next.revision&&!status&&!flags;
+    if(valid&&request->length==DISPLAY_LEGACY_BYTES)next.value[DISPLAY_DATE]=s_native->display.value[DISPLAY_DATE];
+  }
   else {
     // Read the legacy mode first; an explicit modern field below wins.
     uint32_t legacy_night;
     if(native_setting_value(dict_find(iterator,MESSAGE_KEY_NIGHT_PALETTE),&legacy_night)&&legacy_night<=1)
       next.value[DISPLAY_MODE]=legacy_night?DISPLAY_QUIET:DISPLAY_EXPLICIT;
-    static const uint32_t *const keys[]={&MESSAGE_KEY_BACKGROUND_COLOR,&MESSAGE_KEY_TEXT_COLOR,&MESSAGE_KEY_ACCENT_COLOR,&MESSAGE_KEY_NIGHT_BACKGROUND_COLOR,&MESSAGE_KEY_NIGHT_TEXT_COLOR,&MESSAGE_KEY_NIGHT_ACCENT_COLOR,&MESSAGE_KEY_CLOCK_FORMAT,&MESSAGE_KEY_SHOW_STATUS,&MESSAGE_KEY_ANIMATIONS,&MESSAGE_KEY_NOTIFICATION_VIBRATION,&MESSAGE_KEY_TEXT_SIZE,&MESSAGE_KEY_APPEARANCE_MODE,&MESSAGE_KEY_MANUAL_APPEARANCE,&MESSAGE_KEY_LARGE_TEXT,&MESSAGE_KEY_DEPTH_EFFECT,&MESSAGE_KEY_TEXT_SHADOW,&MESSAGE_KEY_PANEL_TRANSITIONS};
+    static const uint32_t *const keys[]={&MESSAGE_KEY_BACKGROUND_COLOR,&MESSAGE_KEY_TEXT_COLOR,&MESSAGE_KEY_ACCENT_COLOR,&MESSAGE_KEY_NIGHT_BACKGROUND_COLOR,&MESSAGE_KEY_NIGHT_TEXT_COLOR,&MESSAGE_KEY_NIGHT_ACCENT_COLOR,&MESSAGE_KEY_CLOCK_FORMAT,&MESSAGE_KEY_SHOW_STATUS,&MESSAGE_KEY_ANIMATIONS,&MESSAGE_KEY_NOTIFICATION_VIBRATION,&MESSAGE_KEY_TEXT_SIZE,&MESSAGE_KEY_APPEARANCE_MODE,&MESSAGE_KEY_MANUAL_APPEARANCE,&MESSAGE_KEY_LARGE_TEXT,&MESSAGE_KEY_DEPTH_EFFECT,&MESSAGE_KEY_TEXT_SHADOW,&MESSAGE_KEY_PANEL_TRANSITIONS,&MESSAGE_KEY_DATE_FORMAT};
     for(unsigned i=0;i<DISPLAY_FIELDS;++i){uint32_t value;if(!native_setting_value(dict_find(iterator,*keys[i]),&value))continue;
       display_set(&next,i,value);
     }
@@ -1985,16 +2206,17 @@ static void prv_inbox_received(DictionaryIterator *iterator, void *context) {
   uint32_t format;
   if(native_setting_value(dict_find(iterator,MESSAGE_KEY_CLOCK_FORMAT),&format)&&format==WATCH_CLOCK_QUERY){s_format_reply_pending=true;prv_send_clock_format();}
   if(valid){
+    const bool legacy=request&&request->length==DISPLAY_LEGACY_BYTES;
     if(display_save(&next)){
-      clock_changed=next.value[DISPLAY_CLOCK]!=s_native->display.value[DISPLAY_CLOCK];
+      clock_changed=next.value[DISPLAY_CLOCK]!=s_native->display.value[DISPLAY_CLOCK]||next.value[DISPLAY_DATE]!=s_native->display.value[DISPLAY_DATE];
       layout_changed|=memcmp(next.value+DISPLAY_TEXT_SIZE,s_native->display.value+DISPLAY_TEXT_SIZE,7*sizeof(uint32_t))||next.value[DISPLAY_ANIMATIONS]!=s_native->display.value[DISPLAY_ANIMATIONS];
       // Type and optical settings paint in the background layer as well as
       // the activity layer. Invalidate both immediately after a verified save.
       background_changed|=layout_changed||next.value[DISPLAY_STATUS]!=s_native->display.value[DISPLAY_STATUS];
       if(layout_changed){activity_navigation_update(&s_native->navigation,s_session.token,s_activities.snapshot.view_sequence,ACTIVITY_NAV_ABSENT,ACTIVITY_NAV_ABSENT,0,0,(uint32_t)time(NULL));}
       prv_display_apply(&next);
-      prv_display_reply(&next,DISPLAY_APPLIED,request?0:DISPLAY_HELLO);
-    }else if(request)prv_display_reply(&next,DISPLAY_SAVE_FAILED,0);
+      prv_display_reply(&next,DISPLAY_APPLIED,request?0:DISPLAY_HELLO,legacy);
+    }else if(request)prv_display_reply(&next,DISPLAY_SAVE_FAILED,0,legacy);
   }
   if(clock_changed)prv_update_clock();
   else if(layout_changed)prv_apply_unobstructed_layout();
@@ -2031,15 +2253,10 @@ static void prv_window_load(Window *window) {
   (void)screen;(void)root;
 #endif
   const GRect bounds=layer_get_bounds(s_window_layer);
-  for(size_t i=0;i<BODY_FONT_COUNT;++i) {
-    s_body_fonts[i]=fonts_load_custom_font(resource_get_handle(s_body_resources[i]));
-    s_body_loaded[i]=s_body_fonts[i]!=NULL;
-    if(!s_body_fonts[i])s_body_fonts[i]=fonts_get_system_font(s_body_points[i]>=20?
-        FONT_KEY_GOTHIC_24_BOLD:FONT_KEY_GOTHIC_14_BOLD);
-  }
   s_background_layer=layer_create(bounds);
   layer_set_update_proc(s_background_layer,prv_draw_background);
   layer_add_child(s_window_layer,s_background_layer);
+  s_context_geometry_valid=false;
   s_context_layer=layer_create(GRect(0,86,FACE_WIDTH,0));
   layer_set_clips(s_context_layer,true);layer_set_update_proc(s_context_layer,prv_draw_context);
   layer_add_child(s_window_layer,s_context_layer);
@@ -2055,14 +2272,12 @@ static void prv_window_unload(Window *window) {
 #ifdef PBL_ROUND
   layer_destroy(s_border_layer);s_border_layer=NULL;
 #endif
-  for(size_t i=0;i<BODY_FONT_COUNT;++i) {
-    if(s_body_loaded[i])fonts_unload_custom_font(s_body_fonts[i]);
-    s_body_fonts[i]=NULL;s_body_loaded[i]=false;
-  }
+  prv_release_body_fonts();
 }
 /* Keep initialization scratch off the event-loop stack. */
 __attribute__((noinline))
 static bool prv_init(void) {
+  s_system_theme=xoce_ui_system_theme_read();
   const unsigned preferred=preferred_content_size();s_system_text_size=preferred;
   s_type=halftone_type(xoce_ui_effective_text_size(0,preferred));
   APP_LOG(APP_LOG_LEVEL_INFO,"Text OS=%u date=%d body=%d secondary=%d",preferred,s_type.date,s_type.body,s_type.secondary);
@@ -2096,7 +2311,8 @@ static bool prv_init(void) {
   if(!s_transport_ready)APP_LOG(APP_LOG_LEVEL_WARNING,"AppMessage unavailable: %d",messaging);
   tick_timer_service_subscribe(MINUTE_UNIT,prv_tick_handler);
   window_stack_push(s_window,false);
-  prv_display_reply(&s_native->display,DISPLAY_APPLIED,DISPLAY_HELLO);
+  xoce_ui_system_theme_subscribe(s_system_theme,prv_system_theme_changed);
+  prv_display_reply(&s_native->display,DISPLAY_APPLIED,DISPLAY_HELLO,false);
   APP_LOG(APP_LOG_LEVEL_INFO,"Native state %lu bytes; free heap %lu",
       (unsigned long)sizeof(*s_native),(unsigned long)heap_bytes_free());
   connection_service_subscribe((ConnectionHandlers){.pebble_app_connection_handler=prv_phone_connection_changed});
@@ -2111,6 +2327,7 @@ static void prv_deinit(void) {
   if(s_activity_timer)app_timer_cancel(s_activity_timer);
   if(s_presentation_timer)app_timer_cancel(s_presentation_timer);
   prv_cancel_motion();prv_private_clear();memset(&s_context,0,sizeof(s_context));
+  xoce_ui_system_theme_unsubscribe(s_system_theme);
   battery_state_service_unsubscribe();connection_service_unsubscribe();tick_timer_service_unsubscribe();
   app_focus_service_unsubscribe();
   app_message_deregister_callbacks();window_destroy(s_window);s_window=NULL;
