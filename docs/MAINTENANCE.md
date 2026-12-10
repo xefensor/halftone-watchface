@@ -71,6 +71,8 @@ font/clock/dot value while fitting the candidate. Keep that budget explicit when
 adding native code; do not silently change the SDK or omit glyph coverage.
 
 
+Standalone freshness requests keep the reading refresh cadence, without rebinding settled Activity or phone-context sources. Startup, explicit resync, and a missing baseline still request recovery. Native provider updates retain an already armed expiry timer when its earliest deadline is unchanged; minute and focus reconciliation still handle clock changes.
+
 ## Round 2 development layout
 
 Gabbro uses the complete 260×260 physical display. Text and artwork are fitted

@@ -23,6 +23,123 @@ def callback(source, name):
 
 
 class NativeLifecycleTests(unittest.TestCase):
+    def test_native_reads_leave_live_activity_sources_and_expiry_timer_alone(self):
+        source = (ROOT / 'src/c/halftone.c').read_text()
+        names = ['prv_schedule_context_expiry', 'prv_request_complications',
+                 'prv_startup_request', 'prv_tick_handler']
+        bodies = [callback(source, name) for name in names]
+        harness = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+typedef int AppTimer,DictionaryIterator,AppMessageResult,TimeUnits;
+enum {APP_MSG_OK, APP_MSG_BUSY, APP_LOG_LEVEL_WARNING};
+enum {MESSAGE_KEY_REQUEST_COMPLICATIONS=1,MESSAGE_KEY_CLOCK_FORMAT=2,
+      MESSAGE_KEY_REQUEST_CONTEXT=4,MESSAGE_KEY_REQUEST_ACTIVITIES=8};
+#define APP_LOG(...) ((void)0)
+static bool s_phone_connected=true,s_transport_ready=true,s_format_reply_pending,s_outbox_format_only;
+static bool allocation_fails,due=true,outbox_busy,send_fails;
+static unsigned writes,sends,registrations,cancellations,interval,failures,accepted,clears;
+static unsigned ctx_marker,act_marker;
+static uint32_t s_context_timer_deadline,context_end,activity_end;
+static time_t simulated_time=1000;
+static uint16_t simulated_ms=200;
+static AppTimer timer,*s_context_timer,*s_startup_timer;
+static int s_core,s_context;
+typedef struct {uint32_t token;bool rebaseline,awaiting_baseline;} Session;
+static Session s_session={42,false,false};
+typedef struct {uint32_t last_sequence;} Activities;
+static Activities s_activities={7};
+typedef struct {struct {struct {bool valid;uint32_t valid_until;} cache;} activity_plan;} Native;
+static Native native,*s_native=&native;
+static time_t fake_time(time_t *out){if(out)*out=simulated_time;return simulated_time;}
+#define time fake_time
+static uint16_t time_ms(time_t *out,uint16_t *ms){*out=simulated_time;*ms=simulated_ms;return simulated_ms;}
+static uint32_t halftone_context_request_marker(Session *s){
+  return s->rebaseline||s->awaiting_baseline?s->token:1;
+}
+static void halftone_context_request_failed(Session *s){(void)s;++failures;}
+static uint32_t halftone_context_prune(int *s,time_t at){(void)s;++clears;return context_end>at?context_end:0;}
+static uint32_t pav_state_prune(Activities *s,uint32_t at){(void)s;return activity_end>at?activity_end:0;}
+static void prv_context_expired(void *ctx){(void)ctx;}
+static AppTimer *app_timer_register(uint32_t delay,void(*callback)(void *),void *ctx){
+  assert(callback==prv_context_expired&&!ctx);++registrations;interval=delay;return allocation_fails?NULL:&timer;
+}
+static void app_timer_cancel(AppTimer *value){assert(value==&timer);++cancellations;}
+static AppMessageResult app_message_outbox_begin(DictionaryIterator **it){
+  static DictionaryIterator value;*it=&value;writes=0;ctx_marker=act_marker=0;return outbox_busy?APP_MSG_BUSY:APP_MSG_OK;
+}
+static void dict_write_uint8(DictionaryIterator *it,int key,uint8_t value){
+  assert(it);assert(value==(key==MESSAGE_KEY_CLOCK_FORMAT?24:1));writes|=key;
+}
+static void dict_write_uint32(DictionaryIterator *it,int key,uint32_t value){
+  assert(it);writes|=key;if(key==MESSAGE_KEY_REQUEST_CONTEXT)ctx_marker=value;else act_marker=value;
+}
+static bool clock_is_24h_style(void){return true;}
+static AppMessageResult app_message_outbox_send(void){++sends;return send_fails?APP_MSG_BUSY:APP_MSG_OK;}
+static void wfc_readings_request_accepted(int *s,time_t at){(void)s;assert(at==simulated_time);++accepted;}
+static bool wfc_readings_tick(int *s,time_t at){(void)s;assert(at==simulated_time);return due;}
+static void prv_update_clock(void){}
+static void prv_apply_colors(void){}
+'''
+        harness += '\n'.join(bodies)
+        harness += r'''
+int main(void){
+  enum {READINGS=3, CONTEXT=4, ACTIVITIES=8, ALL=15};
+  /* Same settled session: all four reading requests are independent. */
+  for(unsigned i=0;i<4;i++){prv_tick_handler(NULL,0);assert(writes==READINGS);}
+  assert(sends==4&&accepted==4&&!ctx_marker&&!act_marker);
+  /* A missing baseline still gets the original recovery marker. */
+  s_session.awaiting_baseline=true;prv_tick_handler(NULL,0);
+  assert(writes==(READINGS|CONTEXT)&&ctx_marker==42&&!act_marker);
+  s_session.awaiting_baseline=false;s_activities.last_sequence=0;prv_tick_handler(NULL,0);
+  assert(writes==(READINGS|ACTIVITIES)&&act_marker==42&&!ctx_marker);
+  s_session.token=43;s_session.rebaseline=s_session.awaiting_baseline=true;
+  s_startup_timer=&timer;prv_startup_request(NULL);
+  assert(!s_startup_timer&&writes==ALL&&ctx_marker==43&&act_marker==43);
+  const unsigned before=sends;due=false;prv_tick_handler(NULL,0);assert(sends==before);
+  due=true;s_phone_connected=false;prv_tick_handler(NULL,0);assert(sends==before);
+  s_phone_connected=true;outbox_busy=true;prv_tick_handler(NULL,0);assert(sends==before);
+  outbox_busy=false;send_fails=true;prv_tick_handler(NULL,0);
+  assert(sends==before+1&&accepted==before&&failures==1&&s_session.rebaseline);
+
+  const unsigned prunes_before=clears;
+  context_end=1100;activity_end=1050;prv_schedule_context_expiry(false);
+  assert(s_context_timer&&s_context_timer_deadline==1050&&interval==49800&&registrations==1);
+  for(unsigned i=0;i<20;i++){++simulated_time;prv_schedule_context_expiry(false);}
+  assert(registrations==1&&!cancellations&&clears==prunes_before+21);
+  /* A new nearer lease supersedes the old one; a cancelled lease does too. */
+  activity_end=1030;prv_schedule_context_expiry(false);
+  assert(registrations==2&&cancellations==1&&interval==9800);
+  activity_end=0;prv_schedule_context_expiry(false);
+  assert(registrations==3&&cancellations==2&&s_context_timer_deadline==1100);
+  /* Minute/focus reconcile wall-clock jumps even if expiry hasn't changed. */
+  simulated_time=1099;simulated_ms=999;prv_schedule_context_expiry(true);
+  assert(registrations==4&&cancellations==3&&interval==1);
+  native.activity_plan.cache.valid=true;native.activity_plan.cache.valid_until=1100;
+  simulated_time=1100;prv_schedule_context_expiry(false);
+  assert(!native.activity_plan.cache.valid&&!s_context_timer&&!s_context_timer_deadline&&cancellations==4);
+  /* A failed timer registration is retried rather than mistaken for a live timer. */
+  context_end=16000;allocation_fails=true;prv_schedule_context_expiry(false);
+  assert(!s_context_timer&&!s_context_timer_deadline&&registrations==5);
+  allocation_fails=false;prv_schedule_context_expiry(false);
+  assert(s_context_timer&&s_context_timer_deadline==16000&&interval==3599001&&registrations==6);
+  puts("settled refreshes carry readings only; recovery and expiry deadlines still work");
+}
+'''
+        with tempfile.TemporaryDirectory() as work:
+            source_path = Path(work) / 'followup.c'
+            binary = Path(work) / 'followup'
+            source_path.write_text(harness)
+            subprocess.run([os.environ.get('CC', 'cc'), '-std=c99', '-Wall', '-Wextra',
+                            '-Wno-unused-parameter', '-Werror', str(source_path), '-o', str(binary)],
+                           check=True)
+            subprocess.run([str(binary)], check=True)
+
     def test_actual_callbacks_cancel_covered_work_and_reconcile_without_replaying_motion(self):
         source = (ROOT / 'src/c/halftone.c').read_text()
         names = ['prv_dirty', 'prv_cancel_motion', 'prv_motion_frame', 'prv_dissolve_radius', 'prv_schedule_motion',
@@ -91,7 +208,7 @@ static void layer_set_hidden(Layer *layer,bool hidden){(void)layer;(void)hidden;
 static AppTimer *app_timer_register(uint32_t ms,void(*fn)(void *),void *ctx){last_interval=ms;(void)fn;(void)ctx;++registrations;return fail_timer?NULL:&timers[registrations%64];}
 static void app_timer_cancel(AppTimer *timer){assert(timer);++cancellations;}
 static void prv_activity_clock_schedule(void){++scheduled;}
-static void prv_schedule_context_expiry(void){++prunes;}
+static void prv_schedule_context_expiry(bool rebase){(void)rebase;++prunes;}
 static void prv_apply_colors(void){}
 static int s_activities;
 static void pav_state_prune(int *state,uint32_t at){(void)state;(void)at;++prunes;}

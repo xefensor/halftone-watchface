@@ -50,7 +50,8 @@ static inline const PavDatum *activity_compact_datum(const PavCard *card) {
 }
 static inline bool activity_datum_changes(const PavCard *card,const PavDatum *datum,
                                            uint32_t now,bool connected) {
-  if(!pav_datum_visible(card,datum,now,connected))return false;
+  if(!datum||datum->type!=PAV_CLOCK)return false;
+  // The clock reader already checks the datum's visibility and lifetime.
   const PavClockValue clock=pav_clock_value(card,datum,now,connected);
   return clock.running&&((datum->flags&PAV_ELAPSED)||clock.seconds);
 }
