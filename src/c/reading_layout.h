@@ -3,7 +3,7 @@
 #include <stdbool.h>
 
 enum { READING_COLUMN_WIDTH=100, READING_CONTENT_WIDTH=72,
-       READING_ICON_GAP=4, READING_UNIT_GAP=2 };
+       READING_ICON_GAP=4, READING_UNIT_GAP=2, READING_NUMBER_MIN=22 };
 
 typedef struct {
   int point, number_width, width;
@@ -51,7 +51,7 @@ static inline ReadingNumberLayout reading_number_layout(float width_at_100,
 typedef struct {
   float width_at_100;
   int unit_width,icon_size;
-  bool icon,required_icon,caption;
+  bool icon,required_icon,keep_unit_inline;
 } ReadingNumberInput;
 
 static inline ReadingNumberLayout reading_number_at_in(ReadingNumberInput in,int point,int width) {
@@ -59,7 +59,7 @@ static inline ReadingNumberLayout reading_number_at_in(ReadingNumberInput in,int
   if(in.width_at_100<=0||in.unit_width>width)return out;
   out.number_width=(int)(in.width_at_100*point/100+0.999f);
   for(unsigned pass=0;pass<2;++pass) {
-    if(pass){if(!in.unit_width||in.caption)break;out.unit_below=true;}
+    if(pass){if(!in.unit_width||in.keep_unit_inline)break;out.unit_below=true;}
     out.width=out.number_width+(!out.unit_below&&in.unit_width?in.unit_width+READING_UNIT_GAP:0)+
         (out.icon?in.icon_size+READING_ICON_GAP:0);
     if(out.width>width&&out.icon&&!in.required_icon){
@@ -72,16 +72,32 @@ static inline ReadingNumberLayout reading_number_at_in(ReadingNumberInput in,int
 }
 
 /* Choose once before vertical layout and reuse these exact per-slot results
- * when painting. All numeric homes share the largest complete fitting size. */
+ * when painting. A number and its unit stay on one line whenever they fit
+ * at the readable floor. Only truly overlong readings may use a free second
+ * line for the unit. Captions keep their line and mandatory icons stay.
+ * Both numeric homes still share the largest size that meets those rules. */
 static inline void reading_number_pair_in(const ReadingNumberInput in[2],int preferred,
     const int widths[2],ReadingNumberLayout out[2]) {
   if(preferred>46)preferred=46;
   if(preferred<24)preferred=24;
   preferred&=~1;
-  for(int point=preferred;point>=22;point-=2){
+  ReadingNumberInput fit[2]={in[0],in[1]};
+  bool preferred_fits=true;
+  for(unsigned i=0;i<2;++i){
+    fit[i].keep_unit_inline=true;
+    out[i]=reading_number_at_in(fit[i],preferred,widths[i]);
+    if(in[i].width_at_100>0&&out[i].overflow)preferred_fits=false;
+  }
+  if(preferred_fits)return;
+  for(unsigned i=0;i<2;++i){
+    if(in[i].unit_width&&out[i].overflow&&
+        reading_number_at_in(fit[i],READING_NUMBER_MIN,widths[i]).overflow)
+      fit[i].keep_unit_inline=in[i].keep_unit_inline;
+  }
+  for(int point=preferred;point>=READING_NUMBER_MIN;point-=2){
     bool fits=true;
     for(unsigned i=0;i<2;++i){
-      out[i]=reading_number_at_in(in[i],point,widths[i]);
+      out[i]=reading_number_at_in(fit[i],point,widths[i]);
       if(in[i].width_at_100>0&&out[i].overflow)fits=false;
     }
     if(fits)return;

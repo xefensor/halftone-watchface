@@ -71,6 +71,7 @@ function fixture(settings = {}, locales = {}) {
           options=received;
           return {refresh:()=>refreshed++,configure:()=>configured++,status:()=>status};
         },
+        wire: shared.wire,
         createMessageQueue: shared.createMessageQueue
       };
       if (name === 'pebble-activities/host') return {
@@ -183,6 +184,35 @@ test('late bootstrap transport failure cannot recreate a retry after native conf
   f.deferred.shift().error({code:'DISCONNECTED'});
   assert.equal(f.timers.length,0);
   assert.equal(f.deliveries.length,1);
+});
+
+test('empty context chatter only transmits the first ACKed frame in a baseline',()=>{
+  const f=fixture(),token=91,wire=shared.wire;
+  const ordinary={[keys.CONTEXT_DATA]:wire.packComplications([],1),
+    [keys.CONTEXT_STATE]:[token,0,0,0,0,0,0,0,0,0,0,0,0]};
+  f.handlers.appmessage({payload:{REQUEST_CONTEXT:token}});
+  let acks=0;
+  for(let i=0;i<60;i++)f.contextOptions.send(ordinary,()=>acks++);
+  assert.equal(acks,60);assert.equal(f.deliveries.length,1);
+  const marked={...ordinary,[keys.REQUEST_CONTEXT]:token};
+  f.contextOptions.send(marked);f.contextOptions.send(ordinary);f.contextOptions.send(ordinary);
+  assert.equal(f.deliveries.length,3,'marked baseline and its following clear still send');
+  const content={...ordinary,[keys.CONTEXT_DATA]:wire.packComplications([
+    {status:2,text:'Synthetic',confirmedAt:100,validUntil:200}],101)};
+  f.contextOptions.send(content);f.contextOptions.send(ordinary);f.contextOptions.send(ordinary);
+  assert.equal(f.deliveries.length,5,'content and first withdrawal still send');
+  const notification={...ordinary,[keys.CONTEXT_STATE]:[token,0,0,0,1,0,0,0,0,200,0,0,0]};
+  f.contextOptions.send(notification);f.contextOptions.send(notification);
+  assert.equal(f.deliveries.length,7,'effect sidecars never coalesce after ACK');
+  f.handlers.appmessage({payload:{REQUEST_CONTEXT:token}});
+  f.hold(true);f.contextOptions.send(ordinary);
+  f.handlers.appmessage({payload:{REQUEST_CONTEXT:token}});
+  f.hold(false);f.deferred.shift().ok();f.contextOptions.send(ordinary);
+  assert.equal(f.deliveries.length,9,'late previous-generation ACK cannot suppress a new frame');
+  f.handlers.appmessage({payload:{REQUEST_CONTEXT:1}});
+  f.fail(true);let failed=0;f.contextOptions.send(ordinary,()=>assert.fail('should fail'),()=>failed++);
+  f.fail(false);f.contextOptions.send(ordinary);
+  assert.equal(failed,1);assert.equal(f.deliveries.length,11,'recovery does not assume a failed frame reached the watch');
 });
 
 test('the coordinator receives saved clock preference and active-watch language',()=>{

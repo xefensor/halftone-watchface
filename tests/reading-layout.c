@@ -1,5 +1,6 @@
 #include <assert.h>
 #include "../src/c/reading_layout.h"
+#include "../src/c/generated_clock_glyphs.h"
 
 static void bounded(ReadingNumberLayout p) {
   assert(!p.overflow&&p.point>=22&&p.width<=READING_CONTENT_WIDTH);
@@ -29,7 +30,16 @@ static void paired(void) {
         }
         ReadingNumberInput swap[2]={input[1],input[0]};reading_number_pair(swap,preferred,reversed);
         for(unsigned i=0;i<2;++i){assert(out[i].point==reversed[1-i].point);assert(out[i].width==reversed[1-i].width);}
-        // No larger point in the existing range can fit both complete slots.
+        // A unit can move only when it cannot fit inline even at the floor.
+        for(unsigned i=0;i<2;++i) {
+          ReadingNumberInput inline_only=input[i];
+          inline_only.keep_unit_inline=true;
+          assert(!out[i].unit_below||
+              reading_number_at(inline_only,READING_NUMBER_MIN).overflow);
+          // No larger shared size exists under the same per-slot policy.
+          if(!reading_number_at(inline_only,READING_NUMBER_MIN).overflow)
+            input[i]=inline_only;
+        }
         if(out[0].point<preferred&&out[0].point<46){
           ReadingNumberLayout a=reading_number_at(input[0],out[0].point+2),b=reading_number_at(input[1],out[1].point+2);
           assert(a.overflow||b.overflow);
@@ -41,7 +51,71 @@ static void paired(void) {
   assert(out[1].overflow&&out[0].point==out[1].point); // Full overflow, never partial digits.
 }
 
+static void numeric_units(void) {
+  // 72px rectangular and asymmetric usable widths representative of round layouts.
+  const int widths[][2]={{72,72},{64,68},{72,58}};
+  const int unit_widths[]={18,24,31}; // %, degrees and multi-letter units
+  for(unsigned w=0;w<3;++w)for(unsigned u=0;u<3;++u)
+    for(unsigned side=0;side<2;++side)for(int preferred=28;preferred<=46;preferred+=18){
+      ReadingNumberInput in[2]={{60,0,0,false,false,false},{60,0,0,false,false,false}};
+      ReadingNumberLayout out[2];
+      in[side]=(ReadingNumberInput){110,unit_widths[u],18,true,false,false};
+      reading_number_pair_in(in,preferred,widths[w],out);
+      assert(!out[side].overflow&&!out[side].unit_below);
+      assert(out[side].width<=widths[w][side]&&out[0].point==out[1].point);
+    }
+  for(unsigned side=0;side<2;++side){
+    const int narrow[]={58,58};
+    ReadingNumberInput in[2]={{124,24,0,false,false,false},{124,24,0,false,false,false}};
+    ReadingNumberLayout out[2];
+    in[side]=(ReadingNumberInput){160,35,0,false,false,false};
+    reading_number_pair_in(in,46,narrow,out);
+    assert(!out[side].overflow&&out[side].unit_below);
+    assert(!out[1-side].overflow&&!out[1-side].unit_below);
+    in[side].keep_unit_inline=true; // Caption reserves the other line.
+    reading_number_pair_in(in,46,narrow,out);
+    assert(out[side].overflow&&!out[side].unit_below);
+    assert(!out[1-side].overflow&&!out[1-side].unit_below);
+  }
+  ReadingNumberInput icon[2]={{124,18,18,true,true,false},{0,0,0,false,false,false}};
+  ReadingNumberLayout out[2];
+  reading_number_pair(icon,46,out);
+  assert(!out[0].overflow&&!out[0].unit_below&&out[0].icon);
+}
+
+static float glyph_width_at_100(const char *text) {
+  unsigned advances=0;
+  for(;*text;++text)for(unsigned j=0;j<CLOCK_GLYPH_COUNT;++j)
+    if(clock_glyphs[j].code==(unsigned char)*text)advances+=clock_glyphs[j].advance;
+  return advances*100.0f/CLOCK_FONT_UNITS_PER_EM;
+}
+
+static void real_glyph_units(void) {
+  // Synthetic unit widths bracket compact and accessibility text measurements;
+  // vector digits (including minus signs/decimals) use this face's actual font.
+  const char *numbers[]={"0","9","40","99","100","-12","37.5","1234"};
+  const int widths[][2]={{READING_CONTENT_WIDTH,READING_CONTENT_WIDTH},{58,66}};
+  for(unsigned w=0;w<2;++w)for(unsigned side=0;side<2;++side)
+    for(unsigned n=0;n<sizeof(numbers)/sizeof(numbers[0]);++n)
+      for(int size=16;size<=22;size+=3) {
+        const int unit=n<5?size:n==5?size+5:n==6?size+12:widths[w][side]-4;
+        const bool required_icon=n<5;
+        ReadingNumberInput in[2]={{60,0,0,false,false,false},{60,0,0,false,false,false}};
+        in[side]=(ReadingNumberInput){glyph_width_at_100(numbers[n]),unit,18,true,required_icon,false};
+        ReadingNumberLayout out[2];
+        reading_number_pair_in(in,40,widths[w],out);
+        const int full_width=(int)(in[side].width_at_100*READING_NUMBER_MIN/100+0.999f)+
+            unit+READING_UNIT_GAP+(required_icon?18+READING_ICON_GAP:0);
+        assert(!out[side].overflow&&(!required_icon||out[side].icon));
+        assert(out[side].unit_below==(full_width>widths[w][side]));
+        assert(out[side].width<=widths[w][side]&&out[side].point==out[1-side].point);
+        if(n==2&&w==0)assert(!out[side].unit_below); // User's 40% on either side.
+      }
+}
+
 int main(void) {
+  numeric_units();
+  real_glyph_units();
   paired();
   // Representative Fira advances at100pt and exact Roboto22 unit widths.
   ReadingNumberLayout p=reading_number_layout(60,40,22,20,true,false,false);

@@ -25,7 +25,7 @@ def callback(source, name):
 class NativeLifecycleTests(unittest.TestCase):
     def test_actual_callbacks_cancel_covered_work_and_reconcile_without_replaying_motion(self):
         source = (ROOT / 'src/c/halftone.c').read_text()
-        names = ['prv_dirty', 'prv_cancel_motion', 'prv_motion_frame', 'prv_schedule_motion',
+        names = ['prv_dirty', 'prv_cancel_motion', 'prv_motion_frame', 'prv_dissolve_radius', 'prv_schedule_motion',
                  'prv_apply_unobstructed_layout', 'prv_sync_layers',
                  'prv_activity_clock_tick', 'prv_context_expired',
                  'prv_focus_will_change', 'prv_focus_did_change',
@@ -145,9 +145,23 @@ int main(void){
   prv_draw_context(&context,NULL);assert(!s_native->activity_plan.cache.drawn);
   millis=incoming+115;prv_motion_frame(NULL);assert(s_slide_amount>0&&s_slide_amount<1);
   prv_apply_unobstructed_layout();assert(s_slide_started==incoming);
-  millis=incoming+231;prv_motion_frame(NULL);assert(!s_slide_active&&s_slide_amount==1);
+  reset_counts();millis=incoming+231;prv_motion_frame(NULL);
+  assert(!s_slide_active&&s_slide_amount==1);
+  assert(dirty_context==1&&!dirty_background&&!geometry&&scheduled==1);
+  prv_draw_context(&context,NULL);assert(stable_reports==1);
   strcpy(card.id,"replacement");prv_apply_unobstructed_layout();assert(s_slide_active);
-  millis=s_slide_started+231;prv_motion_frame(NULL);
+  reset_counts();
+  const uint32_t replacement=s_slide_started;
+  for(unsigned ms=33;ms<=198;ms+=33){millis=replacement+ms;prv_motion_frame(NULL);}
+  assert(dirty_context==3&&!dirty_background&&!geometry);
+  assert(registrations==5&&!s_slide_active&&scheduled==1);
+  printf("Halftone stable-layout dissolve: %u redraw requests across 6 motion callbacks\n",dirty_context);
+  // If item motion outlives layout motion, the upper layer must still
+  // paint the exact layout endpoint, not leave the previous moving frame.
+  millis+=260;s_layout_started=millis-250;s_slide_started=millis-50;
+  s_layout_active=s_slide_active=true;reset_counts();prv_motion_frame(NULL);
+  assert(!s_layout_active&&s_slide_active&&dirty_background==1&&dirty_context==1);
+  prv_cancel_motion();
   /* Idle/activity transitions interpolate the complete pose over250ms. */
   selected=NULL;prv_apply_unobstructed_layout();millis=s_layout_started+250;prv_motion_frame(NULL);
   assert(s_pose.context==0);selected=&card;millis+=10;reset_counts();prv_apply_unobstructed_layout();
@@ -187,9 +201,66 @@ int main(void){
             subprocess.run([str(output)], check=True)
 
 
+    def test_public_reading_replay_and_visible_battery_threshold(self):
+        source = (ROOT / 'src/c/halftone.c').read_text()
+        bodies = '\n'.join(callback(source, name) for name in (
+            'prv_storage_write', 'prv_plain_reading_replay', 'prv_watch_battery_warning', 'prv_battery_changed'))
+        harness = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+#include <time.h>
+typedef struct {time_t good_through;} Slot;
+typedef struct {uint8_t charge_percent;bool is_charging;} BatteryChargeState;
+static struct {struct {Slot slots[2];} complications;bool was_fresh[2];
+  uint8_t complication_packet[5];size_t complication_packet_length;} s_core;
+static bool s_plain_live_readings,s_show_status=true,s_reading_cache_write_failed;
+static int storage_result;
+static int persist_write_data(uint32_t key,const void *bytes,size_t length){(void)key;(void)bytes;(void)length;return storage_result;}
+static int marker;static int *s_background_layer=&marker;
+static BatteryChargeState s_battery={100,false};
+static unsigned paints;
+static void prv_dirty(int *layer){assert(layer==s_background_layer);++paints;}
+static bool complication_is_fresh(const Slot *slot,time_t now){return now<slot->good_through;}
+''' + bodies + r'''
+int main(void){
+  uint8_t packet[]={4,0,5,0,7};
+  storage_result=4;assert(prv_storage_write(NULL,84,packet,sizeof(packet))==4&&s_reading_cache_write_failed);
+  s_reading_cache_write_failed=false;storage_result=5;
+  assert(prv_storage_write(NULL,84,packet,sizeof(packet))==5&&!s_reading_cache_write_failed);
+  s_core.complication_packet_length=sizeof(packet);
+  memcpy(s_core.complication_packet,packet,sizeof(packet));
+  s_core.complications.slots[0].good_through=100;s_core.was_fresh[0]=true;
+  assert(!prv_plain_reading_replay(packet,sizeof(packet),99)); /* restored cache */
+  s_plain_live_readings=true;
+  assert(prv_plain_reading_replay(packet,sizeof(packet),99));
+  assert(!prv_plain_reading_replay(packet,sizeof(packet),100)); /* expiry */
+  assert(!prv_plain_reading_replay(NULL,sizeof(packet),99));
+  assert(!prv_plain_reading_replay(packet,sizeof(packet)-1,99));
+  packet[4]^=1;assert(!prv_plain_reading_replay(packet,sizeof(packet),99));
+  prv_battery_changed((BatteryChargeState){80,false});
+  prv_battery_changed((BatteryChargeState){20,false});assert(!paints);
+  prv_battery_changed((BatteryChargeState){10,false});assert(paints==1);
+  prv_battery_changed((BatteryChargeState){9,false});assert(paints==1);
+  prv_battery_changed((BatteryChargeState){9,true});assert(paints==2);
+  s_show_status=false;prv_battery_changed((BatteryChargeState){9,false});
+  assert(paints==2&&prv_watch_battery_warning(s_battery));
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix='watchface-replay-') as tmp:
+            path = Path(tmp) / 'replay.c'
+            path.write_text(harness)
+            output = Path(tmp) / 'replay'
+            subprocess.run([os.environ.get('CC', 'cc'), '-std=c99', '-Wall', '-Wextra', '-Werror',
+                            str(path), '-o', str(output)], check=True)
+            subprocess.run([str(output)], check=True)
+
+
     def test_actual_presentation_gate_never_exports_a_yielded_secondary(self):
         source = (ROOT / 'src/c/halftone.c').read_text()
-        body = callback(source, 'prv_note_presentation')
+        body = callback(source, 'prv_suspend_presentation') + '\n' + callback(source, 'prv_note_presentation')
         harness = r'''
 #include <assert.h>
 #include <time.h>
@@ -203,13 +274,15 @@ static Native store,*s_native=&store;
 static struct {struct {PavCard items[2];uint32_t view_sequence;}snapshot;}s_activities;
 static struct {uint32_t token;}s_session={7};
 static AppTimer timer,*s_presentation_timer;
+static bool s_phone_connected=true,s_transport_ready=true;
+static unsigned scheduled,cancelled;
 static uint8_t sent[ACTIVITY_NAV_BYTES];
 static unsigned sends;
 static const PavDatum *activity_compact_datum(const PavCard *card){return &card->main;}
-static void app_timer_cancel(AppTimer *value){assert(value==&timer);}
+static void app_timer_cancel(AppTimer *value){assert(value==&timer);++cancelled;}
 static void prv_presentation_refresh(void *context){(void)context;}
 static AppTimer *app_timer_register(unsigned delay,void(*callback)(void *),void *context){
- assert(delay==30000&&callback==prv_presentation_refresh&&!context);return &timer;
+ assert(delay==30000&&callback==prv_presentation_refresh&&!context);++scheduled;return &timer;
 }
 static void prv_send_presentation(void){++sends;activity_navigation_encode(&store.navigation,sent);}
 ''' + body + r'''
@@ -232,6 +305,16 @@ int main(void){
  store.activity_plan.layout.secondary=false;
  prv_note_presentation(&s_activities.snapshot.items[0],true);
  assert(sends==3&&sent[2]==ACTIVITY_NAV_ABSENT&&store.navigation.expires_at==now+90);
+ const unsigned old_scheduled=scheduled,old_cancelled=cancelled;
+ assert(s_presentation_timer);
+ s_phone_connected=false;
+ for(unsigned i=0;i<60;++i)prv_note_presentation(&s_activities.snapshot.items[0],true);
+ assert(sends==3&&scheduled==old_scheduled&&cancelled==old_cancelled+1);
+ assert(!s_presentation_timer&&!store.navigation.pending);
+ s_phone_connected=true;s_transport_ready=false;
+ prv_note_presentation(&s_activities.snapshot.items[0],true);
+ assert(scheduled==old_scheduled&&sends==3);
+ s_transport_ready=true;
  prv_note_presentation(&s_activities.snapshot.items[0],false);
  assert(sends==4&&sent[1]==ACTIVITY_NAV_ABSENT&&sent[2]==ACTIVITY_NAV_ABSENT);
  assert(!s_presentation_timer);

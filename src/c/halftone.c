@@ -311,7 +311,7 @@ static const uint8_t s_body_resources[BODY_FONT_COUNT] = {RESOURCE_ID_FONT_BODY_
 static bool s_pose_ready, s_layout_active, s_slide_active, s_peek_transition;
 static uint32_t s_layout_started, s_slide_started;
 static float s_slide_amount=1;
-static bool s_private_rebaseline;
+static bool s_private_rebaseline,s_plain_live_readings,s_reading_cache_write_failed;
 static bool s_format_reply_pending,s_outbox_format_only,s_outbox_presentation,s_transport_ready;
 
 static void prv_apply_unobstructed_layout(void);
@@ -391,7 +391,9 @@ static int prv_storage_read(void *context, uint32_t key, void *buffer, size_t le
 }
 static int prv_storage_write(void *context, uint32_t key, const void *buffer, size_t length) {
   (void)context;
-  return persist_write_data(key, buffer, length);
+  const int written=persist_write_data(key,buffer,length);
+  if(written!=(int)length)s_reading_cache_write_failed=true;
+  return written;
 }
 static void prv_storage_remove(void *context, uint32_t key) {
   (void)context;
@@ -404,6 +406,19 @@ static void prv_remove_legacy_data(void) {
   static const uint8_t keys[] = {1, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18};
   for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) { persist_delete(keys[i]); }
 }
+
+// The Core cache buffer is already sanitized. Only use it as an exact replay
+// check if the previous live packet matched those bytes after sanitizing.
+// A restored cache, a private/bitmap packet, or a freshness transition must
+// still take the normal validation, expiry and storage path.
+static bool prv_plain_reading_replay(const uint8_t *bytes,size_t length,time_t now) {
+  if(!s_plain_live_readings||!bytes||length!=s_core.complication_packet_length||
+      memcmp(bytes,s_core.complication_packet,length))return false;
+  for(unsigned i=0;i<sizeof(s_core.was_fresh)/sizeof(s_core.was_fresh[0]);++i)
+    if(s_core.was_fresh[i]!=complication_is_fresh(&s_core.complications.slots[i],now))return false;
+  return true;
+}
+
 
 
 static bool prv_slot_text(const ComplicationSlot *slot, char *text, size_t capacity) {
@@ -672,10 +687,15 @@ static void prv_private_clear(void) {
   prv_cancel_motion();
   prv_activity_reset();memset(&s_native->activity_plan,0,sizeof(s_native->activity_plan));
 }
+static int prv_dissolve_radius(void) {
+  return s_slide_active?3-(int)(s_slide_amount*3):0;
+}
 static void prv_motion_frame(void *context) {
   (void)context;s_motion_timer=NULL;
   if(!s_app_focused){prv_cancel_motion();s_pose=s_pose_target;return;}
   if(!s_layout_active&&!s_slide_active)return;
+  const bool layout_was_moving=s_layout_active;
+  const int previous_radius=prv_dissolve_radius();
   const uint32_t now=prv_millis();
   if(s_layout_active) {
     const float t=watch_clamp((now-s_layout_started)/(float)LAYOUT_DURATION_MS);
@@ -687,8 +707,16 @@ static void prv_motion_frame(void *context) {
     s_slide_amount=watch_incoming(progress);
     if(progress>=1){s_slide_active=false;s_slide_amount=1;}
   }
-  if(s_slide_active&&!s_layout_active&&s_context_layer)prv_dirty(s_context_layer);
-  else prv_sync_layers();
+  // An item-only transition, including its final frame, changes no
+  // clock, readings or frame geometry. Still paint the final activity so
+  // its confirmed presentation and any visible countdown can resume.
+  if(layout_was_moving) {
+    prv_sync_layers();
+    if(!s_layout_active&&s_slide_active)prv_dirty(s_background_layer);
+  } else if(!s_slide_active||prv_dissolve_radius()!=previous_radius) {
+    // Several easing samples map to the same integer-sized dots.
+    prv_dirty(s_context_layer);
+  }
   if(s_layout_active || s_slide_active) prv_schedule_motion();
   else prv_activity_clock_schedule();
 }
@@ -1112,12 +1140,15 @@ static void prv_draw_reading(GContext *ctx,unsigned index,const WatchPose *p) {
   if(!second_line&&caption[0])prv_reading_caption(ctx,caption,reading_qualifier(slot,kind,locale),center,p);
   if(aged)prv_age_mark(ctx,center,p);
 }
+static bool prv_watch_battery_warning(BatteryChargeState charge) {
+  return charge.charge_percent<=10&&!charge.is_charging;
+}
 static void prv_draw_status(GContext *ctx,WatchPose p) {
   if(!s_show_status)return;
   const int y=prv_round(watch_lerp(watch_lerp(115,45,watch_clamp(p.context)),104,p.peek));
   int x=25;graphics_context_set_stroke_color(ctx,prv_warning_color());
   graphics_context_set_fill_color(ctx,prv_warning_color());graphics_context_set_stroke_width(ctx,1);
-  if(s_battery.charge_percent<=10&&!s_battery.is_charging) {
+  if(prv_watch_battery_warning(s_battery)) {
     xoce_ui_draw_content_icon(ctx,XOCE_ICON_BATTERY,GPoint(x+5,y+5),12,prv_warning_color());x+=12;
   }
   if(wfc_phone_status_fresh(&s_context,time(NULL))) {
@@ -1649,8 +1680,13 @@ static void prv_draw_activity(GContext *ctx,const PavCard *card,int y) {
         prv_muted_text(1),GTextAlignmentLeft);
   }
 }
+static void prv_suspend_presentation(void) {
+  if(s_presentation_timer){app_timer_cancel(s_presentation_timer);s_presentation_timer=NULL;}
+  s_native->navigation.pending=false;
+}
 static void prv_presentation_refresh(void *context) {
   (void)context;s_presentation_timer=NULL;
+  if(!s_phone_connected||!s_transport_ready){prv_suspend_presentation();return;}
   if(!s_app_focused)return;
   const PavCard *card=prv_primary_activity();
   const WatchPose pose=prv_current_pose();
@@ -1665,6 +1701,7 @@ static void prv_presentation_refresh(void *context) {
   else if(s_context_layer)prv_dirty(s_context_layer);
 }
 static void prv_note_presentation(const PavCard *card,bool stable) {
+  if(!s_phone_connected||!s_transport_ready){prv_suspend_presentation();return;}
   uint8_t primary=ACTIVITY_NAV_ABSENT,secondary=ACTIVITY_NAV_ABSENT;uint32_t expiry=0;
   const uint32_t now=(uint32_t)time(NULL);
   ActivityPlan *plan=&s_native->activity_plan;
@@ -1697,7 +1734,7 @@ static void prv_draw_context(Layer *layer,GContext *ctx) {
   else memset(&s_native->activity_plan,0,sizeof(s_native->activity_plan));
   if(s_slide_active) {
     graphics_context_set_fill_color(ctx,s_background_color);
-    const int radius=3-(int)(s_slide_amount*3);
+    const int radius=prv_dissolve_radius();
     if(radius>0)for(int yy=prv_activity_top();yy<208;yy+=8)
       for(int xx=28;xx<176;xx+=8)graphics_fill_circle(ctx,GPoint(xx,yy+y),radius);
   }
@@ -1743,7 +1780,9 @@ static void prv_send_clock_format(void) {
 }
 
 static void prv_send_presentation(void) {
-  if(!s_transport_ready||!s_phone_connected||!s_native->navigation.pending)return;
+  if(!s_transport_ready||!s_phone_connected||!s_native->navigation.pending||
+      s_native->navigation.session!=s_session.token||
+      s_native->navigation.view!=s_activities.snapshot.view_sequence)return;
   DictionaryIterator *iterator=NULL;
   if(app_message_outbox_begin(&iterator)!=APP_MSG_OK||!iterator)return;
   uint8_t bytes[ACTIVITY_NAV_BYTES];activity_navigation_encode(&s_native->navigation,bytes);
@@ -1780,6 +1819,7 @@ static void prv_startup_request(void *context) {
 
 static void prv_phone_connection_changed(bool connected) {
   if (!wfc_readings_connection_changed(&s_core, connected)) { return; }
+  s_plain_live_readings=false;prv_suspend_presentation();
   halftone_context_session_reset(&s_session,&s_context,connected);
   // Native public timers retain their original deadline as unconfirmed while
   // disconnected. Reconnect creates a new generation before accepting packets.
@@ -1800,8 +1840,9 @@ static void prv_phone_connection_changed(bool connected) {
 }
 
 static void prv_battery_changed(BatteryChargeState charge) {
-  s_battery = charge;
-  if(s_background_layer)prv_dirty(s_background_layer);
+  const bool changed=prv_watch_battery_warning(s_battery)!=prv_watch_battery_warning(charge);
+  s_battery=charge;
+  if(changed&&s_show_status)prv_dirty(s_background_layer);
 }
 
 static void prv_tick_handler(struct tm *tick_time, TimeUnits units_changed) {
@@ -1929,6 +1970,7 @@ static void prv_inbox_received(DictionaryIterator *iterator, void *context) {
     // PKJS may become ready after the first native request was acknowledged.
     // A new phone process starts a fresh event sequence and native session.
     halftone_context_session_reset(&s_session,&s_context,true);pav_state_set_session(&s_activities,s_session.token);
+    s_plain_live_readings=false;prv_suspend_presentation();
     persist_write_int(PERSIST_KEY_CONTEXT_SESSION,(int32_t)s_session.token);
     s_seen_burst=0;
     prv_private_clear();s_private_rebaseline=true;
@@ -1942,7 +1984,10 @@ static void prv_inbox_received(DictionaryIterator *iterator, void *context) {
         bytes ? context_data->length : 0, marker_value);
     if(accepted && marker_value==s_session.token)s_private_rebaseline=false;
     if(!accepted){prv_private_clear();layout_changed=true;}
-    background_changed=memcmp(&previous,&s_context,sizeof(previous))!=0;
+    const time_t status_now=time(NULL);
+    const bool warning=wfc_phone_status_fresh(&s_context,status_now);
+    background_changed|=s_show_status&&
+        (previous.ready!=warning||wfc_phone_status_fresh(&previous,status_now)!=warning);
     ContextEffects effects;
     const Tuple *state=dict_find(iterator,MESSAGE_KEY_CONTEXT_STATE);
     const bool valid=accepted&&state&&state->type==TUPLE_BYTE_ARRAY&&
@@ -1957,12 +2002,20 @@ static void prv_inbox_received(DictionaryIterator *iterator, void *context) {
   }
   Tuple *data = dict_find(iterator, MESSAGE_KEY_COMPLICATION_DATA);
   if (data != NULL) {
-    background_changed=true;layout_changed=true;
-    s_native->activity_plan.cache.valid=false;
-    const bool bytes = data->type == TUPLE_BYTE_ARRAY;
-    if (wfc_readings_receive(&s_core, bytes ? data->value->data : NULL,
-        bytes ? data->length : 0, time(NULL))) {
-      prv_remove_legacy_data();
+    const bool bytes=data->type==TUPLE_BYTE_ARRAY;
+    const uint8_t *input=bytes?data->value->data:NULL;
+    const size_t length=bytes?data->length:0;
+    const time_t now=time(NULL);
+    if(!prv_plain_reading_replay(input,length,now)) {
+      background_changed=true;layout_changed=true;
+      s_native->activity_plan.cache.valid=false;
+      s_reading_cache_write_failed=false;
+      const bool valid=wfc_readings_receive(&s_core,input,length,now);
+      s_plain_live_readings=valid&&!s_reading_cache_write_failed&&length==s_core.complication_packet_length&&
+          !memcmp(input,s_core.complication_packet,length);
+      if(valid) {
+        prv_remove_legacy_data();
+      }
     }
   }
   DisplayPreferences next=s_native->display;bool changed=false;
