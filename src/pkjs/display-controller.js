@@ -2,7 +2,7 @@
 var state=require('../common/display-state');
 function create(options){
   var storage=options.storage,send=options.send,later=options.later||setTimeout,cancel=options.cancel||clearTimeout;
-  var generation=0,timer=null,attempts=0,activeRevision=null,mismatch=false,revisionPending=false,invalidated=null;
+  var generation=0,timer=null,attempts=0,activeRevision=null,mismatch=false,revisionPending=false,invalidated=null,confirmed=false;
   function stop(){if(timer!==null)cancel(timer);timer=null;}
   function status(){var result=state.status(storage);if(result.ok&&(mismatch||revisionPending)){result.delivery.applied=false;result.delivery.pending=true;result.delivery.state='pending';}return result;}
   function retry(g){if(g!==generation||attempts>=3)return;stop();timer=later(function(){timer=null;deliver(g);},500*attempts);}
@@ -16,6 +16,7 @@ function create(options){
     send({DISPLAY_PREFERENCES:state.encode(value.record.values,value.record.revision)},function(){retry(g);},function(){retry(g);});
   }
   function reconcile(force){
+    confirmed=false;
     if(force){mismatch=true;revisionPending=true;++generation;stop();activeRevision=null;}
     var value;try{
       var old=JSON.parse(storage.getItem(state.key)||'null');
@@ -31,6 +32,10 @@ function create(options){
       mismatch=true;invalidated=value.record.revision;value.record.revision=state.next(value.record.revision);value.record.applied=null;value.record.error=null;
       if(!state.commit(storage,value.record)){revisionPending=true;return false;}revisionPending=false;
     }else if(!value.stored&&!state.commit(storage,value.record))return false;
+    // Only skip unrelated high-frequency presentation receipts while a
+    // matching result is durably stored and there is no pending recovery.
+    confirmed=!mismatch&&!revisionPending&&value.stored&&value.record.error===null&&
+      state.matches(value.record.applied,value.record);
     // Source traffic and duplicate ready probes must not renew the retry budget.
     if(activeRevision===value.record.revision)return true;
     value.stored=true;
@@ -61,6 +66,6 @@ function create(options){
     }catch(ignored){}
     return false;
   }
-  return {reconcile:reconcile,receive:receive,status:status};
+  return {reconcile:reconcile,receive:receive,status:status,confirmed:function(){return confirmed;}};
 }
 module.exports={create:create};

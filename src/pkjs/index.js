@@ -287,7 +287,10 @@ Pebble.addEventListener('appmessage', function(event) {
     // This is the OS format, not the watchface's saved override.
     rememberSystemClockFormat(format);
   }
-  retrySavedSettings();
+  // Presentation heartbeats do not carry preferences. Pending delivery and
+  // every other packet retain their existing settings recovery path.
+  if(presented===undefined||!display.confirmed()||Object.keys(event.payload).length!==1)
+    retrySavedSettings();
   if (messageValue(event.payload || {}, 'REQUEST_COMPLICATIONS')) { complications.refresh(); }
   var requested = messageValue(event.payload || {}, 'REQUEST_CONTEXT');
   var token = Number(requested);

@@ -3,7 +3,7 @@
 #include "../src/c/font_raster.h"
 #include "../src/c/generated_clock_glyphs.h"
 
-static uint8_t image[228][200], row[200];
+static uint8_t image[228][200], expected[228][200], row[200];
 static int32_t intersections[CLOCK_GLYPH_MAX_POINTS];
 static unsigned row_count;
 
@@ -113,6 +113,14 @@ int main(void) {
   const FontRasterPoint clipped[] = {{-384,-256},{384,-256},{384,256},{-384,256}};
   assert(draw(clipped, 4, one, 1));
   assert(coverage_sum() == 24 && image[0][0] == 16 && image[0][1] == 8);
+  // Four lane partitions cannot each hold this row with a four-entry
+  // scratch buffer. The single-subrow overflow path must reproduce it.
+  memcpy(expected, image, sizeof(expected));
+  const FontRasterScratch tightly_sized = {row, sizeof(row), intersections, 4};
+  memset(image, 0, sizeof(image));
+  assert(font_raster_rows(clipped, 4, one, 1, 200, 228,
+                         tightly_sized, capture, NULL));
+  assert(!memcmp(expected, image, sizeof(image)));
   const FontRasterPoint outside[] = {{-512,0},{-256,0},{-256,256},{-512,256}};
   assert(draw(outside, 4, one, 1) && row_count == 0);
   const FontRasterContour invalid[] = {{2,4}};
@@ -149,6 +157,25 @@ int main(void) {
   assert(draw(fine, 11, fine_three, 3));
   assert_sample_coverage(fine, fine_three, 3, 10, 10);
 
+  // Validate rare wide interpolation against the original signed 64-bit
+  // quotient at maximum legal Q8 extents and across many independent edges.
+  const int32_t big = 2 * FONT_RASTER_COORD_LIMIT;
+  for (int sign = -1; sign <= 1; sign += 2) {
+    const int64_t product = (int64_t)(big - 1) * (sign * big);
+    assert(font_raster_wide(big - 1, sign * big, big) ==
+           product / big + (product % big > 0));
+  }
+  uint32_t random_state = 1;
+  for (unsigned i = 0; i < 2048; ++i) {
+    random_state = random_state * 1664525u + 1013904223u;
+    const int32_t dy = (int32_t)(random_state % big) + 1;
+    random_state = random_state * 1664525u + 1013904223u;
+    const int32_t dx = (int32_t)(random_state % (2 * big + 1)) - big;
+    random_state = random_state * 1664525u + 1013904223u;
+    const int32_t at = (int32_t)(random_state % dy);
+    const int64_t product = (int64_t)at * dx;
+    assert(font_raster_wide(at, dx, dy) == product / dy + (product % dy > 0));
+  }
   // Exercise every real glyph, including degree/% counters at tiny unit
   // sizes. Supersampled covered area must match the source polygon area.
   const unsigned sizes[] = {12,13,16,40,66,80};

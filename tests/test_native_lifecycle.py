@@ -23,6 +23,90 @@ def callback(source, name):
 
 
 class NativeLifecycleTests(unittest.TestCase):
+    def test_round_border_caches_exact_offsets_without_altering_paint(self):
+        source = (ROOT / 'src/c/halftone.c').read_text()
+        constants = '\n'.join(re.findall(r'^#define (?:DOT_SPACING|.*DOT_TRANSITION_STEPS) .*$', source, re.M))
+        radii = source[source.index('static const int8_t s_classic_dot_depths'):
+                       source.index('static int prv_first_grid_point')]
+        start = source.index('#define ROUND_DOT_COUNT')
+        stop = source.index('\n#endif', start)
+        harness = r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <math.h>
+#define FACE_WIDTH 260
+#define TRIG_MAX_ANGLE 65536
+#define TRIG_MAX_RATIO 65536
+#define GCornerNone 0
+#define GColorBlack 0
+typedef struct {int16_t x,y;} GPoint;
+#define GPoint(x,y) ((GPoint){(x),(y)})
+typedef struct { struct {int w,h;} size; } GRect;
+typedef struct {int count; GPoint points[320]; int8_t radii[320];} GContext;
+typedef GRect Layer;
+static unsigned trig;
+static bool s_depth_effect_enabled;
+static int s_background_color;
+static GRect layer_get_bounds(Layer *l){return *l;}
+static void graphics_context_set_fill_color(GContext *ctx,int c){(void)ctx;(void)c;}
+static void graphics_context_set_antialiased(GContext *ctx,bool aa){(void)ctx;(void)aa;}
+static void graphics_fill_rect(GContext *ctx,GRect r,int radius,int corners){
+  (void)ctx;(void)r;(void)radius;(void)corners;
+}
+static void graphics_fill_circle(GContext *ctx,GPoint p,int r){
+  assert(ctx->count<320);
+  ctx->points[ctx->count]=p;ctx->radii[ctx->count++]=r;
+}
+static int32_t sin_lookup(int32_t angle){
+  ++trig;return (int32_t)round(sin(angle*6.283185307179586/TRIG_MAX_ANGLE)*TRIG_MAX_RATIO);
+}
+static int32_t cos_lookup(int32_t angle){
+  ++trig;return (int32_t)round(cos(angle*6.283185307179586/TRIG_MAX_ANGLE)*TRIG_MAX_RATIO);
+}
+"""
+        harness += constants + '\n' + radii + source[start:stop] + r"""
+static void compare(int w,int h,bool depth,unsigned expected){
+  Layer bounds={{w,h}};
+  GContext painted={0};
+  s_depth_effect_enabled=depth;
+  trig=0;
+  prv_draw_round_border(&bounds,&painted);
+  assert(trig==expected);
+  const int8_t classic[]={4,2,1};
+  const int8_t deep[]={4,3,2,1};
+  unsigned at=0;
+  for(int ring=0;ring<3+depth;++ring) {
+    const int radius=w/2-1-ring*7;
+    const int count=((radius*628+500)/1000+2)/4*4;
+    for(int i=0;i<count;++i) {
+      const int angle=65536*i/count+(ring%2?65536/(2*count):0);
+      assert(painted.points[at].x==w/2+radius*sin_lookup(angle)/65536);
+      assert(painted.points[at].y==h/2-radius*cos_lookup(angle)/65536);
+      assert(painted.radii[at]==(depth?deep:classic)[ring]);
+      ++at;
+    }
+  }
+  assert(painted.count==(int)at);
+}
+int main(void){
+  assert(sizeof(s_round_dot_offsets)+sizeof(s_round_dot_ready)==1284);
+  compare(260,260,false,456);
+  for(unsigned i=0;i<32;++i)compare(260,260-i,false,0);
+  compare(260,260,true,136);
+  for(unsigned i=0;i<32;++i)compare(260,260-i,true,0);
+  compare(200,201,false,352);
+  compare(260,260,false,0);
+}
+"""
+        with tempfile.TemporaryDirectory() as work:
+            source_path = Path(work) / 'round_border.c'
+            binary = Path(work) / 'round_border'
+            source_path.write_text(harness)
+            subprocess.run([os.environ.get('CC', 'cc'), '-std=c99', '-Wall', '-Wextra',
+                            '-Werror', str(source_path), '-lm', '-o', str(binary)], check=True)
+            subprocess.run([str(binary)], check=True)
+
     def test_body_fonts_load_on_first_use_and_release_only_owned_handles(self):
         source = (ROOT / 'src/c/halftone.c').read_text()
         names = ['prv_body_index', 'prv_point', 'prv_body', 'prv_release_body_fonts',
@@ -366,7 +450,11 @@ static const PavCard *prv_primary_activity(void){return selected;}
 static int activity_top=86;
 static int prv_activity_top(void){return activity_top;}
 static WatchPose prv_full_pose(void){return selected?watch_pose_context(false):watch_pose_idle();}
-static WatchPose prv_current_pose(void){return watch_pose_at_height(s_pose,unobstructed);}
+static unsigned pose_fittings;
+static int prv_pose_height(void){return unobstructed;}
+static WatchPose prv_pose_at_height(int height){return watch_pose_at_height(s_pose,height);}
+static WatchPose prv_fit_pose(WatchPose pose,int height){(void)height;++pose_fittings;return pose;}
+static WatchPose prv_unfitted_pose(void){return prv_pose_at_height(prv_pose_height());}
 static GRect layer_get_unobstructed_bounds(Layer *layer){(void)layer;return GRect(0,0,200,unobstructed);}
 static void layer_mark_dirty(Layer *layer){if(layer==&background)++dirty_background;else if(layer==&context)++dirty_context;}
 static void layer_set_frame(Layer *layer,GRect rect){(void)layer;frame_y=rect.origin.y;frame_height=rect.size.h;++geometry;}
@@ -409,7 +497,10 @@ int main(void){
   assert(s_app_focused&&!s_layout_active&&!s_slide_active);
   assert(dirty_context&&dirty_background&&geometry&&prunes==2);
   assert(s_time_buffer[0]&&s_numeric_date_buffer[0]);
+  const unsigned before_fit=pose_fittings;
   prv_draw_context(&context,NULL);assert(reports==1&&s_native->activity_plan.cache.drawn);
+  assert(pose_fittings==before_fit); /* Presentation/draw routing do not fit readings. */
+  prv_sync_layers();assert(pose_fittings==before_fit); /* Stable full-height clip. */
   reset_counts();
   for(unsigned i=0;i<10;++i)prv_sync_layers();
   assert(!geometry&&dirty_context==10&&dirty_background==10);
@@ -464,9 +555,9 @@ int main(void){
   /* Native Peek follows actual height, without an independent timer/replay. */
   unobstructed=220;prv_apply_unobstructed_layout();
   assert(!s_layout_active&&!s_slide_active&&!s_motion_timer);
-  const WatchPose peek_part=prv_current_pose();assert(peek_part.peek>0&&peek_part.peek<1);
+  const WatchPose peek_part=prv_unfitted_pose();assert(peek_part.peek>0&&peek_part.peek<1);
   prv_draw_context(&context,NULL);assert(!s_native->activity_plan.cache.drawn);
-  unobstructed=171;assert(prv_current_pose().peek==1);
+  unobstructed=171;assert(prv_unfitted_pose().peek==1);
   unobstructed=228;prv_apply_unobstructed_layout();assert(!s_slide_active&&!s_layout_active);
   /* Expired content disappears immediately even while header returns idle. */
   selected=NULL;prv_context_expired(NULL);assert(!s_slide_active&&s_pose_target.context==0);

@@ -261,6 +261,7 @@ typedef struct {
   uint32_t display_generation,display_flight;
   uint8_t display_attempts;
   bool display_pending,outbox_display;
+  FontRasterWork clock_raster_work;
 } NativeState;
 static NativeState *s_native;
 #define s_core (s_native->core)
@@ -640,10 +641,14 @@ static bool prv_raster_glyph(ClockPaint *paint,const ClockGlyph *glyph,
         prv_round((baseline-p.y*scale)*FONT_RASTER_ONE)};
     }
   }
-  const FontRasterScratch scratch={s_clock_coverage,sizeof(s_clock_coverage),
+  FontRasterWork *work=&s_native->clock_raster_work;
+  work->points=s_clock_raster_points;work->point_count=at;
+  work->contours=s_clock_raster_contours;work->contour_count=glyph->contour_count;
+  work->width=FACE_WIDTH;work->height=FULL_LAYOUT_HEIGHT;
+  work->scratch=(FontRasterScratch){s_clock_coverage,sizeof(s_clock_coverage),
       s_clock_intersections,CLOCK_GLYPH_MAX_POINTS};
-  return font_raster_rows(s_clock_raster_points,at,s_clock_raster_contours,
-      glyph->contour_count,FACE_WIDTH,FULL_LAYOUT_HEIGHT,scratch,prv_clock_row,paint);
+  work->draw_row=prv_clock_row;work->context=paint;
+  return font_raster_sweep(work);
 }
 static void prv_vector_ink(GContext *ctx,const char *text,float x,float baseline,float point,GColor color) {
   ClockPaint paint={.ctx=ctx};
@@ -677,15 +682,27 @@ static uint32_t prv_millis(void) {
   time_ms(&seconds,&millis);
   return (uint32_t)seconds*1000u+millis;
 }
+static const PavCard *prv_primary_activity_at(uint32_t now) {
+  return pav_state_select(&s_activities,now,0);
+}
 static const PavCard *prv_primary_activity(void) {
-  return pav_state_select(&s_activities,(uint32_t)time(NULL),0);
+  return prv_primary_activity_at((uint32_t)time(NULL));
 }
 static WatchPose prv_full_pose(void) {
   return halftone_pose(prv_primary_activity()!=NULL,s_large_text_enabled);
 }
-static WatchPose prv_current_pose(void) {
-  const int height=s_window_layer ? layer_get_unobstructed_bounds(s_window_layer).size.h : FULL_LAYOUT_HEIGHT;
-  return prv_view(halftone_pose_at_height(s_pose,height,s_large_text_enabled),height).pose;
+static int prv_pose_height(void) {
+  return s_window_layer?layer_get_unobstructed_bounds(s_window_layer).size.h:FULL_LAYOUT_HEIGHT;
+}
+static WatchPose prv_pose_at_height(int height) {
+  return halftone_pose_at_height(s_pose,height,s_large_text_enabled);
+}
+static WatchPose prv_fit_pose(WatchPose pose,int height) {
+  return prv_view(pose,height).pose;
+}
+/* Visibility and Peek depend only on pose blend fields, never on text fit. */
+static WatchPose prv_unfitted_pose(void) {
+  return prv_pose_at_height(prv_pose_height());
 }
 static void prv_private_clear(void) {
   prv_cancel_motion();
@@ -775,10 +792,12 @@ static void prv_apply_unobstructed_layout(void) {
 }
 static void prv_sync_layers(void) {
   if(!s_app_focused || !s_background_layer || !s_context_layer) return;
-  const WatchPose p=prv_current_pose();
-  const float reveal=watch_smooth((watch_context_visibility(p)-0.72f)/0.28f);
+  const int surface_height=prv_pose_height();
+  const WatchPose unfitted=prv_pose_at_height(surface_height);
+  const float reveal=watch_smooth((watch_context_visibility(unfitted)-0.72f)/0.28f);
   int top=ACTIVITY_EXPANDED_TOP;
-  if(s_layout_active||p.peek>0) {
+  if(s_layout_active||unfitted.peek>0) {
+    const WatchPose p=prv_fit_pose(unfitted,surface_height);
     // Keep incoming activity ink below the moving reading group. Offset the
     // bounds by the same amount so clipping does not move its final geometry.
     const float bottom=p.row_y+(prv_activity_top()>ACTIVITY_EXPANDED_TOP?p.label_y+8:p.number_size*0.5f+6);
@@ -916,9 +935,8 @@ static void prv_reading_band(WatchPose pose) {
 #else
 #define READING_WIDTH READING_CONTENT_WIDTH
 #endif
-static void prv_fit_reading_numbers(WatchPose pose) {
+static void prv_fit_reading_numbers(WatchPose pose,time_t now) {
   ReadingNumberInput input[2]={0};
-  const time_t now=time(NULL);
   if(s_has_complications)for(unsigned i=0;i<2;++i){
     const ComplicationSlot *slot=&s_complications.slots[i];
     char text[COMPLICATION_MAX_TEXT_BYTES+5],caption[COMPLICATION_MAX_LABEL_BYTES+16];
@@ -947,8 +965,9 @@ static void prv_fit_reading_numbers(WatchPose pose) {
   reading_number_pair(input,prv_round(pose.number_size),s_reading_numbers);
 #endif
 }
-static HalftoneView prv_view_once(WatchPose pose,int height,const MusicTextMetrics dates[4]) {
-  prv_fit_reading_numbers(pose);
+static HalftoneView prv_view_once(WatchPose pose,int height,const MusicTextMetrics dates[4],
+    time_t now,const PavCard *card) {
+  prv_fit_reading_numbers(pose,now);
   int first_height=0,second_ascent=0,second_descent=0;
   bool second_line=false;
   if(s_has_complications)for(unsigned i=0;i<2;++i) {
@@ -956,7 +975,7 @@ static HalftoneView prv_view_once(WatchPose pose,int height,const MusicTextMetri
     if(!complication_is_selected(slot))continue;
     char text[COMPLICATION_MAX_TEXT_BYTES+5],caption[COMPLICATION_MAX_LABEL_BYTES+16];
     ReadingParts parts;
-    const ReadingState state=reading_state(slot,time(NULL));
+    const ReadingState state=reading_state(slot,now);
     const bool value=state==READING_VALUE&&prv_slot_text(slot,text,sizeof(text));
     if(!value)snprintf(text,sizeof(text),"%s",reading_state_label(state,i18n_get_system_locale()));
     const bool numeric=value&&reading_parts(text,&parts);
@@ -993,9 +1012,10 @@ static HalftoneView prv_view_once(WatchPose pose,int height,const MusicTextMetri
       second=reading_overflow_label(i18n_get_system_locale());has_second=true;
     }
     if(first.ascent+first.descent>first_height)first_height=first.ascent+first.descent;
-    if(has_second||reading_is_aged(slot,time(NULL))) {
+    const bool aged=reading_is_aged(slot,now);
+    if(has_second||aged) {
       MusicTextMetrics ink=prv_music_measure(NULL,second,s_type.secondary);
-      if(reading_is_aged(slot,time(NULL))&&ink.ascent<5)ink.ascent=5;
+      if(aged&&ink.ascent<5)ink.ascent=5;
       if(ink.ascent>second_ascent)second_ascent=ink.ascent;
       if(ink.descent>second_descent)second_descent=ink.descent;
       second_line=true;
@@ -1007,9 +1027,8 @@ static HalftoneView prv_view_once(WatchPose pose,int height,const MusicTextMetri
   if(width>152)point*=152/width;
   const MusicTextMetrics clock=prv_activity_clock_measure(NULL,s_time_buffer,prv_round(point));
   int reserve=0;
-  const PavCard *card=prv_primary_activity();
   if(card) {
-    reserve=prv_activity_reserve(card,time(NULL));
+    reserve=prv_activity_reserve(card,(uint32_t)now);
     reserve=prv_round(reserve*watch_context_visibility(pose)*(1-watch_clamp(pose.peek)));
   }
 #ifdef PBL_ROUND
@@ -1029,11 +1048,19 @@ static HalftoneView prv_view(WatchPose pose,int height) {
   dates[0]=s_large_text_enabled?prv_music_measure(NULL,s_compact_date_buffer,s_type.date+2):dates[1];
   dates[2]=s_large_text_enabled?prv_music_measure(NULL,s_numeric_date_buffer,s_type.date+2):dates[3];
 #endif
-  HalftoneView view=prv_view_once(pose,height,dates);
+  // Use one snapshot of freshness and selection throughout this paint.
+  const time_t now=time(NULL);
+  const PavCard *card=prv_primary_activity_at((uint32_t)now);
+  HalftoneView view=prv_view_once(pose,height,dates,now,card);
 #ifdef PBL_ROUND
-  /* Widths can change when measured leading moves a row. Refit before paint;
-   * both homes still share one final numeric role. */
-  for(unsigned i=0;i<3;++i)view=prv_view_once(view.pose,height,dates);
+  /* Widths can change when leading moves a row. Continue up to the original
+   * four attempts, but identical input positions give the same next view. */
+  for(unsigned i=0;i<3;++i){
+    if(pose.row_y==view.pose.row_y&&pose.label_y==view.pose.label_y&&
+       pose.clock_y==view.pose.clock_y&&pose.date_y==view.pose.date_y)break;
+    pose=view.pose;
+    view=prv_view_once(pose,height,dates,now,card);
+  }
 #endif
   return view;
 }
@@ -1207,6 +1234,17 @@ static void prv_draw_date(GContext *ctx,HalftoneView view) {
 #endif
 }
 #ifdef PBL_ROUND
+#define ROUND_DOT_COUNT(radius) ((((radius) * 628 + DOT_SPACING * 50) / (DOT_SPACING * 100) + 2) / 4 * 4)
+enum { ROUND_DOT_CAPACITY = ROUND_DOT_COUNT(FACE_WIDTH / 2 - 1) };
+static GPoint s_round_dot_offsets[DEPTH_DOT_TRANSITION_STEPS][ROUND_DOT_CAPACITY];
+static bool s_round_dot_ready[DEPTH_DOT_TRANSITION_STEPS];
+
+static GPoint prv_round_dot_offset(int radius,int count,int ring,int i) {
+  const int angle=TRIG_MAX_ANGLE*i/count+(ring%2?TRIG_MAX_ANGLE/(2*count):0);
+  return GPoint(radius*sin_lookup(angle)/TRIG_MAX_RATIO,
+                -(radius*cos_lookup(angle)/TRIG_MAX_RATIO));
+}
+
 /* The original halftone depth/radius sequence follows the circular display. */
 static void prv_draw_round_border(Layer *layer,GContext *ctx) {
   const GRect bounds=layer_get_bounds(layer);
@@ -1220,12 +1258,24 @@ static void prv_draw_round_border(Layer *layer,GContext *ctx) {
   const GPoint center=GPoint(bounds.size.w/2,bounds.size.h/2);
   for(int ring=0;ring<steps;++ring) {
     const int radius=bounds.size.w/2-1-depths[ring];
-    const int count=((radius*628+DOT_SPACING*50)/(DOT_SPACING*100)+2)/4*4;
-    for(int i=0;i<count;++i) {
-      const int angle=TRIG_MAX_ANGLE*i/count+(ring%2?TRIG_MAX_ANGLE/(2*count):0);
-      const GPoint point=GPoint(center.x+radius*sin_lookup(angle)/TRIG_MAX_RATIO,
-          center.y-radius*cos_lookup(angle)/TRIG_MAX_RATIO);
-      graphics_fill_circle(ctx,point,radii[ring]);
+    const int count=ROUND_DOT_COUNT(radius);
+    // Both optical modes share these three outer rings. Keep the exact SDK
+    // coordinates across redraws; clipping/palettes only affect the paint.
+    // The full-size Round 2 width is the sole cache key. Other widths fall
+    // back to the original formula; height is just the center translation.
+    if(bounds.size.w==FACE_WIDTH) {
+      GPoint *const offsets=s_round_dot_offsets[ring];
+      if(!s_round_dot_ready[ring]) {
+        for(int i=0;i<count;++i)offsets[i]=prv_round_dot_offset(radius,count,ring,i);
+        s_round_dot_ready[ring]=true;
+      }
+      for(int i=0;i<count;++i)
+        graphics_fill_circle(ctx,GPoint(center.x+offsets[i].x,center.y+offsets[i].y),radii[ring]);
+    } else {
+      for(int i=0;i<count;++i) {
+        const GPoint offset=prv_round_dot_offset(radius,count,ring,i);
+        graphics_fill_circle(ctx,GPoint(center.x+offset.x,center.y+offset.y),radii[ring]);
+      }
     }
   }
 }
@@ -1593,7 +1643,7 @@ static void prv_activity_clock_schedule(void) {
   const PavCard *card=prv_primary_activity();bool needed=false;
   if(card&&s_app_focused&&s_window_layer&&!s_peek_transition&&!s_layout_active&&!s_slide_active&&
       layer_get_unobstructed_bounds(s_window_layer).size.h>=FULL_LAYOUT_HEIGHT&&
-      watch_context_visibility(prv_current_pose())>0.72f) {
+      watch_context_visibility(s_pose)>0.72f) {
     prv_prepare_activity(card,(uint32_t)time(NULL),&s_native->activity_plan);
     needed=s_native->activity_plan.needs_tick;
   }
@@ -1717,7 +1767,7 @@ static void prv_presentation_refresh(void *context) {
   if(!s_phone_connected||!s_transport_ready){prv_suspend_presentation();return;}
   if(!s_app_focused)return;
   const PavCard *card=prv_primary_activity();
-  const WatchPose pose=prv_current_pose();
+  const WatchPose pose=prv_unfitted_pose();
   const ActivityPlan *plan=&s_native->activity_plan;
   const uint32_t now=(uint32_t)time(NULL);
   // A heartbeat confirms the last actual draw only while its exact plan is
@@ -1754,7 +1804,7 @@ static void prv_note_presentation(const PavCard *card,bool stable) {
     s_presentation_timer=app_timer_register(ACTIVITY_NAV_REFRESH_SECONDS*1000,prv_presentation_refresh,NULL);
 }
 static void prv_draw_context(Layer *layer,GContext *ctx) {
-  (void)layer;const WatchPose p=prv_current_pose();
+  (void)layer;const WatchPose p=prv_unfitted_pose();
   const float reveal=watch_smooth((watch_context_visibility(p)-0.72f)/0.28f);
   const int y=-ACTIVITY_EXPANDED_TOP+prv_round(12*(1-reveal));
   const PavCard *activity=prv_primary_activity();

@@ -874,6 +874,37 @@ test('presented status confirms destination-only navigation metadata for the exa
 });
 
 
+test('activity presentation receipts bypass only confirmed display settings reads',()=>{
+  const f=fixture({TEXT_COLOR:123}),key=displayState.key;
+  const now=Math.floor(Date.now()/1000),nav=require('../src/common/activity-navigation');
+  f.handlers.ready();
+  const packet=nativeMessages(f).at(-1);
+  assert.ok(packet);
+  f.activityOptions.onView({session:7,sequence:5,cards:[{validUntil:now+300,openApp:{watchAppUuid:TIMER}}]});
+  const heartbeat=(sequence,extra={})=>{
+    const bytes=Buffer.alloc(24);bytes[0]=1;bytes[1]=0;bytes[2]=255;
+    bytes.writeUInt32LE(7,4);bytes.writeUInt32LE(5,8);bytes.writeUInt32LE(sequence,12);
+    bytes.writeUInt32LE(now,16);bytes.writeUInt32LE(now+300,20);
+    f.handlers.appmessage({payload:{[keys.ACTIVITY_PRESENTED]:Array.from(bytes),...extra}});
+  };
+  const readings=()=>[f.storageReads['clay-settings']||0,f.storageReads[key]||0];
+  const pending=readings();
+  heartbeat(1);
+  assert.ok(readings().every((n,i)=>n>pending[i]),'pending handover can still reconcile');
+  nativeReceipt(f,packet);
+  const settled=readings();
+  for(let i=2;i<=121;i++)heartbeat(i);
+  assert.deepEqual(readings(),settled,'120 presentation receipts do not reread display settings');
+  const hint=JSON.parse(f.storage[nav.KEY]);
+  assert.equal(hint.primary.watchAppUuid,TIMER,'navigation receipt still processed');
+  heartbeat(122,{[keys.REQUEST_COMPLICATIONS]:1});
+  assert.ok(readings().every((n,i)=>n>settled[i]),'mixed packets still reconcile');
+  f.handlers.webviewclosed({response:JSON.stringify({TEXT_COLOR:456})});
+  const changed=readings();
+  heartbeat(123);
+  assert.ok(readings().every((n,i)=>n>changed[i]),'new settings cancel the fast path until confirmed');
+});
+
 test('normal activity work defers settings UI and reuses saved preferences',()=>{
   const f=fixture({SHOW_MUSIC:true});f.handlers.ready();
   for(let i=0;i<100;i++){f.activityOptions.getSettings();f.activityOptions.acceptActivity(activity());f.activityOptions.select([]);}
