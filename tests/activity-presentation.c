@@ -65,6 +65,23 @@ static void check_layout_work(void) {
   assert(plan.main.count==1&&plan.point==32&&!plan.support.count);
   // Probe each point just once, even though no size fits with support present.
   assert(clock_queries==9);
+
+  // The number and its unit/state must win over an optional caption.
+  // Use fixed 28px ink so a normal 28px footer leaves too little room.
+  g.bottom=top+60;
+  activity_layout_build_in("00:05","","","Paused",false,true,false,true,false,false,false,
+      18,18,top,counted_body,counted_clock,NULL,&plan,24,18,26,g.bottom,true,g);
+  assert(plan.main.count==1&&!plan.secondary&&plan.footer.count==1);
+  assert(!strcmp(plan.main.text[0],"00:05")&&!strcmp(plan.footer.text[0],"Paused"));
+  g.bottom=top+50;
+  activity_layout_build_in("00:05","","","Optional identity",false,false,true,true,false,false,true,
+      18,18,top,counted_body,counted_clock,NULL,&plan,24,18,26,g.bottom,false,g);
+  assert(plan.main.count==1&&!plan.secondary&&!plan.footer.count&&!plan.icon_size);
+  assert(!strcmp(plan.main.text[0],"00:05"));
+  activity_layout_build_in("00:05","","","Paused",false,true,false,true,false,false,false,
+      18,18,top,counted_body,counted_clock,NULL,&plan,24,18,26,g.bottom,true,g);
+  assert(!plan.main.count&&!plan.secondary);
+  assert(plan.footer.count==1&&!strcmp(plan.footer.text[0],"Paused"));
 }
 int main(void) {
   check_layout_work();

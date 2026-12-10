@@ -578,6 +578,7 @@
     function updateDirty() {}
     var activityHost = node(item('halftone-activity-order'));
     var activityPreferences = data.activityPreferences || {}, activityOrder = [], activityHidden = [];
+    var timerProvider='50e9ef12-a5ab-4369-a3b5-3447bfba5151';
     var activityProviders = Object.create(null), activityList, activityAnnouncement;
     var activityPluginSwitch=field('SHOW_ACTIVITIES');
     function providerKey(value) { return typeof value === 'string' &&
@@ -1215,7 +1216,7 @@
       previewCaption.textContent = t(exactTheme ? 'previewSettingsNote' : 'previewCustomHelp')+' '+t('previewOpticalStyle');
       timelineCaption.hidden = previewState !== 'timeline';
       disabledCaption.hidden = !(previewState === 'music' && !field('SHOW_MUSIC').get() ||
-        previewState === 'timer' && (!field('SHOW_ACTIVITIES').get() || !field('SHOW_MUSIC').get()) ||
+        previewState === 'timer' && (!field('SHOW_ACTIVITIES').get() || activityHidden.indexOf(timerProvider)>=0) ||
         previewState === 'notification' && (!notification.get() || noticeMode.value !== 'preview') || previewState === 'notification-summary' && (!notification.get() || noticeMode.value === 'app'));
       formatCaption.hidden = Number(field('CLOCK_FORMAT').get()) !== 0 || Number(assets.systemFormat) === 12 || Number(assets.systemFormat) === 24;
       ctx.fillStyle = css(background); ctx.fillRect(0,0,previewWidth,previewHeight);

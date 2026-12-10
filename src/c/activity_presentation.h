@@ -174,12 +174,13 @@ layout_again:
     const unsigned first=secondary&&top>=ACTIVITY_CONTENT_TOP?1:0;
     const int height=main_limit-content_top;
     const int fallback_height=limit-(meter?8:0)-content_top;
-    bool fits=false;
+    bool fits=false,fits_width=false;
     for(unsigned i=first;i<sizeof(points)/sizeof(points[0]);++i) {
       out->point=points[i];value=scalar_measure(context,main,out->point);
       if(out->point==32)compact_width=value.width;
       const int ink_height=value.ascent+value.descent;
       if(value.width<=0||value.width>geometry.width)continue;
+      fits_width=true;
       if(ink_height<=height){fits=true;break;}
       // Remember the first size that would fit if the supporting line
       // yielded. Both passes use the same text and the same metrics.
@@ -190,7 +191,12 @@ layout_again:
     if(!fits){
       if(out->support.count)out->support.count=0;
       if(!fallback_point){
-        if(secondary){secondary=false;goto layout_again;}out->main.count=0;out->secondary=false;return;
+        if(secondary){secondary=false;goto layout_again;}
+        // Match the text/media fallbacks: only reserve optional spacing and
+        // identity after the primary fits. Never drop a required state/unit.
+        if(fits_width&&!dense){dense=true;goto layout_again;}
+        if(fits_width&&!required_footer&&!omit_footer){omit_footer=true;goto layout_again;}
+        out->main.count=0;out->secondary=false;return;
       }
       out->point=fallback_point;value=without_support;
     }

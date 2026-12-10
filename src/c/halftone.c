@@ -1586,8 +1586,9 @@ static void __attribute__((noinline)) prv_prepare_activity_at(const PavCard *car
     }
     layout_role="";
   }
-  const int secondary_height=prv_music_measure(NULL,out->secondary,s_type.secondary).ascent+
-      prv_music_measure(NULL,out->secondary,s_type.secondary).descent+4;
+  const MusicTextMetrics secondary_ink=out->alternate?
+      prv_music_measure(NULL,out->secondary,s_type.secondary):(MusicTextMetrics){0};
+  const int secondary_height=secondary_ink.ascent+secondary_ink.descent+4;
 #ifdef PBL_ROUND
   const int bottom=footer_bottom;
   const int inset=footer_inset;
@@ -1612,7 +1613,7 @@ static void __attribute__((noinline)) prv_prepare_activity_at(const PavCard *car
       card->source_state==PAV_PAUSED||fold_support);
 #endif
   out->layout.secondary_baseline=activity_centered_baseline(top,
-      out->layout.secondary_height,prv_music_measure(NULL,out->secondary,s_type.secondary));
+      out->layout.secondary_height,secondary_ink);
   if(scalar&&card->directions[0]){
 #ifdef PBL_ROUND
     out->layout.left=out->layout.content_left+40;out->layout.width=out->layout.content_width-40;
