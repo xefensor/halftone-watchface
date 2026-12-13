@@ -1,4 +1,2 @@
-- New XOCE launcher icon.
-- Improved colour-palette keyboard navigation and labelled preview panels.
-- More reliable settings status and Retry feedback.
-- The current app version is now kept separate from historical preview-image versions.
+- Kept numbers and units together when they fit, refined activity layouts, and reduced redundant watch and phone updates.
+- Manual Light/Dark and Follow Quiet Time remain available. Following Pebble system appearance is not included in this release.

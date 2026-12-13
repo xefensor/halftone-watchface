@@ -17,8 +17,11 @@ An arbitrary percentage never becomes rain. Public observation age is distinct f
 
 A compact centered clock leaves room below the readings for an activity. The primary
 retains its title/value and context footer; the secondary occupies one static row when
-it fits. The secondary is omitted from both painting and navigation when space is needed
-for the primary. Text wraps from its beginning and uses ellipsis; no paging or rotation.
+it fits. For a paused compact clock, use the normal icon and translated pause label
+when they fit. In a narrow row, the pause bars can replace its optional identity icon
+and state word so the entire clock remains visible without smaller type. A direction or
+provider image is never replaced by this fallback. The secondary is omitted from both
+painting and navigation when space is needed for the primary. Text wraps from its beginning and uses ellipsis; no paging or rotation.
 On Time 2, activity content stays within x24–176 and ends at y208 for the classic
 border or y203 for four-step depth. Round 2 instead measures the usable circular
 band for each block; do not copy those rectangular coordinates to Gabbro. The same font measures and paints each text role.
@@ -30,11 +33,20 @@ Clock/layout transitions use bounded native timing. A genuine replacement activi
 music item receives an incoming-only 180ms dot dissolve; it retains no private outgoing
 snapshot. Expiry and privacy clears do not wait for animations. Repeated source snapshots
 and clock ticks do not restart content motion. Animations and dissolve have separate controls.
+The layout and dissolve timers continue at normal frame increments through a watch clock correction.
+In a pair, the divider follows the measured compact row height, keeping real glyphs clear of the main activity.
 
-Phone settings use shared light/dark styling, native Halftone example images, appearance,
-content/priority and connection/help groups. Example selection is independent of enabled
-features. Custom recoloring is approximate; provider artwork and native Timeline areas
-retain their pixels. The same source supports legacy Clay and stay-open config delivery.
+Phone settings open with the read-only example gallery. Jump directly to **Appearance**,
+**Your two readings**, **Activities**, or **Connection & help**; time and date controls
+appear together at the top of Appearance. The optional Activities guide opens independently
+of its controls and changing examples never changes settings or privacy. Custom recoloring
+is approximate; provider artwork and native Timeline areas retain their pixels. Idle examples
+come from the current native renderer, including single-line rain percentages. The other
+examples retain their labeled 1.10.2 historical captures and are not release screenshots.
+Both legacy
+Clay and stay-open delivery use the same structure.
+**Date format** can switch from day–month (31.12.) to month–day (12/31).
+The configuration shows the selected format separately from its fixed reference images.
 
 ## Supporting text and native Peek
 
@@ -80,7 +92,7 @@ saved and renders its last Manual Light/Dark fallback; the phone explains this
 limit. The main clock retains its own Bigger Text control and Fira shapes.
 
 Saved on phone and Applied on watch are distinct. Only an exact native receipt
-for the complete, verified 17-field snapshot permits Applied. Pending choices
+for the complete, verified display snapshot permits Applied. Published 17-field snapshots migrate to day–month. Pending choices
 survive reopening and reconnect. Retry uses the existing queue, with bounded
 attempts. Status polling preserves drafts. Each optical toggle can independently
 make the page dirty, save, reopen and Discard without changing another choice.

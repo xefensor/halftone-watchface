@@ -139,6 +139,14 @@ int main(void) {
   assert(!strcmp(reading_caption(&slot,slot.semantic_kind,0,"cs",caption,sizeof(caption)),"Praha"));
   strcpy(slot.label,"pressure");
   assert(!strcmp(reading_caption(&slot,slot.semantic_kind,0,"cs",caption,sizeof(caption)),"pressure"));
+  slot.semantic_kind=COMPLICATION_SEMANTIC_PRECIPITATION;
+  strcpy(slot.label,"Chance of rain");
+  assert(!*reading_caption(&slot,slot.semantic_kind,0,"en",caption,sizeof(caption)));
+  strcpy(slot.label,"Pravděpodobnost srážek");
+  assert(!*reading_caption(&slot,slot.semantic_kind,0,"cs",caption,sizeof(caption)));
+  slot.source_kind=COMPLICATION_SOURCE_OTHER;strcpy(slot.label,"Chance of rain");
+  assert(!strcmp(reading_caption(&slot,slot.semantic_kind,0,"en",caption,sizeof(caption)),"Chance of rain"));
+  slot.semantic_kind=COMPLICATION_SEMANTIC_GENERIC;
   slot.source_kind=COMPLICATION_SOURCE_OTHER;strcpy(slot.label,"precipitation");
   assert(!strcmp(reading_caption(&slot,slot.semantic_kind,0,"cs",caption,sizeof(caption)),"precipitation"));
 

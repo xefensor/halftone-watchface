@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.10.4
+
+- Kept numbers and units together when they fit, refined activity layouts, and reduced redundant watch and phone updates.
+- Manual Light/Dark and Follow Quiet Time remain available. Following Pebble system appearance is not included in this release.
+
 ## 1.10.3
 
 - New XOCE launcher icon.

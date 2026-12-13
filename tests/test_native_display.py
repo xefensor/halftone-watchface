@@ -41,6 +41,10 @@ int main(void){
  value.revision=0xffffffff;value.value[DISPLAY_TEXT_SIZE]=3;value.value[DISPLAY_MODE]=DISPLAY_FOLLOW;value.value[DISPLAY_MANUAL]=1;
  display_encode(&value,DISPLAY_APPLIED,DISPLAY_HELLO,bytes);assert(display_decode(bytes,sizeof(bytes),&decoded,&status,&flags));assert(!memcmp(&value,&decoded,sizeof(value))&&!status&&flags==DISPLAY_HELLO);
  assert(!display_decode(bytes,sizeof(bytes)-1,&decoded,NULL,NULL));bytes[1]=12;assert(!display_decode(bytes,sizeof(bytes),&decoded,NULL,NULL));
+ bytes[0]=1;bytes[1]=DISPLAY_LEGACY_FIELDS;bytes[3]=0;
+ assert(persist_write_data(78,bytes,DISPLAY_LEGACY_BYTES)==DISPLAY_LEGACY_BYTES);
+ display_load(&loaded);assert(!memcmp(&value,&loaded,sizeof(value)));
+ value.value[DISPLAY_DATE]=DISPLAY_MONTH_DAY;
  assert(display_save(&value));display_load(&loaded);assert(!memcmp(&value,&loaded,sizeof(value)));assert(!persist_read_bool(74));
  int before=writes;assert(display_save(&value));assert(writes==before);
  const uint32_t previous_rgb=persist_read_int(2);value.value[0]=0x111122;value.revision=2;fail_write=true;assert(!display_save(&value));assert((uint32_t)persist_read_int(2)==previous_rgb);fail_write=false;
@@ -66,7 +70,7 @@ static GColor s_day_colors[3],s_night_colors[3],s_background_color,s_text_color,
 static struct {DisplayPreferences display;struct {struct {bool valid,drawn;} cache;} activity_plan;} native_state,*s_native=&native_state;
 static unsigned s_system_text_size;static HalftoneType s_type;
 static bool s_large_text_enabled,s_depth_effect_enabled,s_text_shadow_enabled,s_panel_transitions;
-static uint8_t s_clock_format,s_vibration;static bool s_show_status,s_animations_enabled,quiet;
+static uint8_t s_clock_format,s_date_format,s_vibration;static bool s_show_status,s_animations_enabled,quiet;
 static void *s_window=(void*)1;static unsigned palette_updates;
 static bool quiet_time_is_active(void){return quiet;}
 static void window_set_background_color(void *window,GColor color){(void)window;(void)color;++palette_updates;}

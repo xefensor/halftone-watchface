@@ -8,24 +8,17 @@ Big text, depth and shadow while keeping room for ongoing activities.
 
 Store artwork; [sources and provenance](store/artwork-provenance.json).
 
-## Install Halftone 1.10.3
+## Install Halftone 1.10.4
 
 [View in Pebble Store](https://apps.repebble.com/48d7f4eab704414c8bc1fa7e) ·
 [Product page and screenshots](https://xefensor.github.io/xoce/projects/halftone/) ·
 [Set up Halftone](https://xefensor.github.io/xoce/docs/pebble/halftone/)
 
-Halftone 1.10.3 is a published stable release for Time 2 / Emery and
+Halftone 1.10.4 is the current Store release for Time 2 / Emery and
 Round 2 / Gabbro. Install through the official Pebble phone app. Duo and other
 watch models are outside this release's targets. No separate library is needed.
 
-For manual installation, download the matching
-[Halftone-1.10.3.pbw](https://github.com/xefensor/halftone-watchface/releases/download/v1.10.3/Halftone-1.10.3.pbw)
-and [SHA256SUMS.txt](https://github.com/xefensor/halftone-watchface/releases/download/v1.10.3/SHA256SUMS.txt),
-then verify with `sha256sum --ignore-missing -c SHA256SUMS.txt`. The
-[release page](https://github.com/xefensor/halftone-watchface/releases/tag/v1.10.3)
-also contains the matching source, debugging and Store archives. The PBW's SHA-256 is
-`199fdad4a20a885f66216075ed07bd336b86fe50c574413f8a5f89a3fc086a9d`.
-Older releases remain available with their original source and evidence.
+For manual installation, use the [exact Store PBW](https://appstore-api.repebble.com/api/assets/pbw/48d7f4eab704414c8bc1fa7e/1.10.4/caed1f25-eb1b-4a64-adaa-06d8ae08efb7.pbw) and the [publication checksum](store/publication.json). The GitHub Follow Pebble preview is sideload-only. Older releases retain their original source and evidence.
 
 | Time 2 | Round 2 |
 | --- | --- |
@@ -97,7 +90,7 @@ npm run check:config
 
 Use a Python virtual environment as described in CONTRIBUTING. Outputs belong in
 ignored `build/`; `dist/`, released archives, tags and historical QA remain frozen.
-The app bundles Core 0.6.0, Activities 0.4.5 and UI 0.1.3 snapshots under `vendor/`.
+The app bundles Core **0.6.1-dev.2**, Activities **0.4.6-dev.4**, XOCE UI **0.1.4-dev.2** under `vendor/`. These are exact snapshots, not the standalone library releases.
 Those app dependencies are separate from the public standalone library releases.
 [Dependency ownership](docs/SHARED-CORE.md) · [Release maintenance](docs/GITHUB-RELEASES.md).
 

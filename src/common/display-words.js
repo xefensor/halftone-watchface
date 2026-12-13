@@ -16,7 +16,10 @@ module.exports={
     "displayApplied": "Applied on watch",
     "displayPending": "Saved on phone · Pending on watch",
     "displayFailed": "Saved on phone · Watch could not confirm saving",
-    "displayRetry": "Retry watch delivery"
+    "displayRetry": "Retry watch delivery",
+    "dateFormat": "Date format",
+    "dateDayMonth": "Day–month (31.12.)",
+    "dateMonthDay": "Month–day (12/31)"
   },
   "cs": {
     "followQuietTime": "Podle režimu klidu",
@@ -33,7 +36,10 @@ module.exports={
     "displayApplied": "Použito v hodinkách",
     "displayPending": "Uloženo v telefonu · Čeká na hodinky",
     "displayFailed": "Uloženo v telefonu · Hodinky nepotvrdily uložení",
-    "displayRetry": "Znovu odeslat do hodinek"
+    "displayRetry": "Znovu odeslat do hodinek",
+    "dateFormat": "Formát data",
+    "dateDayMonth": "Den–měsíc (31.12.)",
+    "dateMonthDay": "Měsíc–den (12/31)"
   },
   "sk": {
     "followQuietTime": "Podľa tichého režimu",
@@ -50,7 +56,10 @@ module.exports={
     "displayApplied": "Použité v hodinkách",
     "displayPending": "Uložené v telefóne · Čaká na hodinky",
     "displayFailed": "Uložené v telefóne · Hodinky nepotvrdili uloženie",
-    "displayRetry": "Znova odoslať do hodiniek"
+    "displayRetry": "Znova odoslať do hodiniek",
+    "dateFormat": "Formát dátumu",
+    "dateDayMonth": "Deň–mesiac (31.12.)",
+    "dateMonthDay": "Mesiac–deň (12/31)"
   },
   "de": {
     "followQuietTime": "Ruhezeit folgen",
@@ -67,7 +76,10 @@ module.exports={
     "displayApplied": "Auf der Uhr angewendet",
     "displayPending": "Auf dem Telefon gespeichert · Auf der Uhr ausstehend",
     "displayFailed": "Auf dem Telefon gespeichert · Uhr konnte das Speichern nicht bestätigen",
-    "displayRetry": "Erneut an die Uhr senden"
+    "displayRetry": "Erneut an die Uhr senden",
+    "dateFormat": "Datumsformat",
+    "dateDayMonth": "Tag–Monat (31.12.)",
+    "dateMonthDay": "Monat–Tag (12/31)"
   },
   "fr": {
     "followQuietTime": "Suivre le mode silencieux",
@@ -84,7 +96,10 @@ module.exports={
     "displayApplied": "Appliqué sur la montre",
     "displayPending": "Enregistré sur le téléphone · En attente sur la montre",
     "displayFailed": "Enregistré sur le téléphone · La montre n’a pas confirmé l’enregistrement",
-    "displayRetry": "Renvoyer à la montre"
+    "displayRetry": "Renvoyer à la montre",
+    "dateFormat": "Format de la date",
+    "dateDayMonth": "Jour–mois (31.12.)",
+    "dateMonthDay": "Mois–jour (12/31)"
   },
   "es": {
     "followQuietTime": "Seguir modo silencioso",
@@ -101,7 +116,10 @@ module.exports={
     "displayApplied": "Aplicado en el reloj",
     "displayPending": "Guardado en el teléfono · Pendiente en el reloj",
     "displayFailed": "Guardado en el teléfono · El reloj no confirmó el guardado",
-    "displayRetry": "Reenviar al reloj"
+    "displayRetry": "Reenviar al reloj",
+    "dateFormat": "Formato de fecha",
+    "dateDayMonth": "Día–mes (31.12.)",
+    "dateMonthDay": "Mes–día (12/31)"
   },
   "it": {
     "followQuietTime": "Segui modalità silenziosa",
@@ -118,7 +136,10 @@ module.exports={
     "displayApplied": "Applicato sull’orologio",
     "displayPending": "Salvato sul telefono · In attesa sull’orologio",
     "displayFailed": "Salvato sul telefono · L’orologio non ha confermato il salvataggio",
-    "displayRetry": "Invia di nuovo all’orologio"
+    "displayRetry": "Invia di nuovo all’orologio",
+    "dateFormat": "Formato della data",
+    "dateDayMonth": "Giorno–mese (31.12.)",
+    "dateMonthDay": "Mese–giorno (12/31)"
   },
   "pt": {
     "followQuietTime": "Seguir modo silencioso",
@@ -135,7 +156,10 @@ module.exports={
     "displayApplied": "Aplicado no relógio",
     "displayPending": "Guardado no telefone · Pendente no relógio",
     "displayFailed": "Guardado no telefone · O relógio não confirmou a gravação",
-    "displayRetry": "Reenviar para o relógio"
+    "displayRetry": "Reenviar para o relógio",
+    "dateFormat": "Formato da data",
+    "dateDayMonth": "Dia–mês (31.12.)",
+    "dateMonthDay": "Mês–dia (12/31)"
   },
   "nl": {
     "followQuietTime": "Stille tijd volgen",
@@ -152,7 +176,10 @@ module.exports={
     "displayApplied": "Toegepast op horloge",
     "displayPending": "Opgeslagen op telefoon · Wacht op horloge",
     "displayFailed": "Opgeslagen op telefoon · Horloge kon opslaan niet bevestigen",
-    "displayRetry": "Opnieuw naar horloge sturen"
+    "displayRetry": "Opnieuw naar horloge sturen",
+    "dateFormat": "Datumnotatie",
+    "dateDayMonth": "Dag–maand (31.12.)",
+    "dateMonthDay": "Maand–dag (12/31)"
   },
   "pl": {
     "followQuietTime": "Według trybu ciszy",
@@ -169,7 +196,10 @@ module.exports={
     "displayApplied": "Zastosowano na zegarku",
     "displayPending": "Zapisano w telefonie · Oczekuje na zegarek",
     "displayFailed": "Zapisano w telefonie · Zegarek nie potwierdził zapisu",
-    "displayRetry": "Wyślij ponownie na zegarek"
+    "displayRetry": "Wyślij ponownie na zegarek",
+    "dateFormat": "Format daty",
+    "dateDayMonth": "Dzień–miesiąc (31.12.)",
+    "dateMonthDay": "Miesiąc–dzień (12/31)"
   },
   "da": {
     "followQuietTime": "Følg stilletid",
@@ -186,7 +216,10 @@ module.exports={
     "displayApplied": "Anvendt på uret",
     "displayPending": "Gemt på telefonen · Afventer uret",
     "displayFailed": "Gemt på telefonen · Uret kunne ikke bekræfte lagringen",
-    "displayRetry": "Send til uret igen"
+    "displayRetry": "Send til uret igen",
+    "dateFormat": "Datoformat",
+    "dateDayMonth": "Dag–måned (31.12.)",
+    "dateMonthDay": "Måned–dag (12/31)"
   },
   "sv": {
     "followQuietTime": "Följ tyst läge",
@@ -203,7 +236,10 @@ module.exports={
     "displayApplied": "Tillämpat på klockan",
     "displayPending": "Sparat på telefonen · Väntar på klockan",
     "displayFailed": "Sparat på telefonen · Klockan kunde inte bekräfta sparandet",
-    "displayRetry": "Skicka till klockan igen"
+    "displayRetry": "Skicka till klockan igen",
+    "dateFormat": "Datumformat",
+    "dateDayMonth": "Dag–månad (31.12.)",
+    "dateMonthDay": "Månad–dag (12/31)"
   },
   "no": {
     "followQuietTime": "Følg stilletid",
@@ -220,7 +256,10 @@ module.exports={
     "displayApplied": "Brukt på klokken",
     "displayPending": "Lagret på telefonen · Venter på klokken",
     "displayFailed": "Lagret på telefonen · Klokken kunne ikke bekrefte lagringen",
-    "displayRetry": "Send til klokken igjen"
+    "displayRetry": "Send til klokken igjen",
+    "dateFormat": "Datoformat",
+    "dateDayMonth": "Dag–måned (31.12.)",
+    "dateMonthDay": "Måned–dag (12/31)"
   },
   "fi": {
     "followQuietTime": "Seuraa hiljaista tilaa",
@@ -237,7 +276,10 @@ module.exports={
     "displayApplied": "Käytössä kellossa",
     "displayPending": "Tallennettu puhelimeen · Odottaa kelloa",
     "displayFailed": "Tallennettu puhelimeen · Kello ei vahvistanut tallennusta",
-    "displayRetry": "Lähetä kelloon uudelleen"
+    "displayRetry": "Lähetä kelloon uudelleen",
+    "dateFormat": "Päivämäärän muoto",
+    "dateDayMonth": "Päivä–kuukausi (31.12.)",
+    "dateMonthDay": "Kuukausi–päivä (12/31)"
   },
   "hu": {
     "followQuietTime": "Csendes mód követése",
@@ -254,7 +296,10 @@ module.exports={
     "displayApplied": "Alkalmazva az órán",
     "displayPending": "Mentve a telefonon · Várakozás az órára",
     "displayFailed": "Mentve a telefonon · Az óra nem igazolta vissza a mentést",
-    "displayRetry": "Újraküldés az órára"
+    "displayRetry": "Újraküldés az órára",
+    "dateFormat": "Dátumformátum",
+    "dateDayMonth": "Nap–hónap (31.12.)",
+    "dateMonthDay": "Hónap–nap (12/31)"
   },
   "ro": {
     "followQuietTime": "Urmează modul silențios",
@@ -271,7 +316,10 @@ module.exports={
     "displayApplied": "Aplicat pe ceas",
     "displayPending": "Salvat pe telefon · În așteptare pe ceas",
     "displayFailed": "Salvat pe telefon · Ceasul nu a confirmat salvarea",
-    "displayRetry": "Retrimite la ceas"
+    "displayRetry": "Retrimite la ceas",
+    "dateFormat": "Formatul datei",
+    "dateDayMonth": "Zi–lună (31.12.)",
+    "dateMonthDay": "Lună–zi (12/31)"
   },
   "tr": {
     "followQuietTime": "Sessiz modu izle",
@@ -288,6 +336,9 @@ module.exports={
     "displayApplied": "Saatte uygulandı",
     "displayPending": "Telefona kaydedildi · Saat bekleniyor",
     "displayFailed": "Telefona kaydedildi · Saat kaydetmeyi onaylamadı",
-    "displayRetry": "Saate yeniden gönder"
+    "displayRetry": "Saate yeniden gönder",
+    "dateFormat": "Tarih biçimi",
+    "dateDayMonth": "Gün–ay (31.12.)",
+    "dateMonthDay": "Ay–gün (12/31)"
   }
 };

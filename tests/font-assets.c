@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "../src/c/generated_clock_glyphs.h"
-#include "../src/c/generated_body_metrics.h"
+#include "../src/c/body_text_extents.h"
 
 static const ClockGlyph *glyph(uint32_t code) {
   for (size_t i = 0; i < CLOCK_GLYPH_COUNT; ++i) {
@@ -81,5 +81,15 @@ int main(void) {
     assert(body_text_descent(invalid[i], 20) >= 0);
     assert(body_text_ascent(invalid[i], 20) >= 0);
   }
+
+  // Compare the shared glyph scan against the two independent legacy scans.
+  const char *labels[]={NULL,""," ","−12 °C", "Tame Impala", "České Budějovice",
+      "КолесомΑθήναTiếngViệt", "\xf0\x9f\x8c\x8d", "\xc2", "\xe2\x80", "\xff"};
+  for(int point=12;point<=36;++point)
+    for(size_t i=0;i<sizeof(labels)/sizeof(labels[0]);++i){
+      const BodyTextExtents ink=body_text_extents(labels[i],point);
+      assert(ink.ascent==body_text_ascent(labels[i],point));
+      assert(ink.descent==body_text_descent(labels[i],point));
+    }
   return 0;
 }

@@ -36,3 +36,36 @@ test('Notifications opens from either shared role without a special native statu
   const f=fixture();f.state.view(view());const invalid=status();invalid[3]=1;
   assert.equal(f.state.receive(invalid),false);
 });
+
+test('real navigation plugin reuses a byte-identical validated hint but still reads shared storage every time',()=>{
+  const fs=require('node:fs'),vm=require('node:vm');
+  const f=fixture();f.state.view(view());assert.ok(f.state.receive(status()));
+  let handler,parses=0,encodes=0,reads=0;
+  const get=f.storage.getItem;
+  f.storage.getItem=k=>{reads++;return get(k);};
+  class Clock extends Date{static now(){return f.now();}}
+  const api={JSON:{parse(v){parses++;return JSON.parse(v);},stringify(v){encodes++;return JSON.stringify(v);}},
+    localStorage:f.storage,Date:Clock,Pebble:{registerSourceHandler(fn){handler=fn;}}};
+  const module={exports:{}};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../src/common/activity-navigation'),'utf8'),{...api,module});
+  vm.runInNewContext(fs.readFileSync(require.resolve('../src/plugin/index'),'utf8'),{...api,require(name){
+    assert.equal(name,'../common/activity-navigation');return module.exports;
+  }});
+  function query(){let result;handler({category:'navigation',item:'presented_activities'},
+    {data(value){result=value;},error(){assert.fail('expected a source response');}});return result;}
+  const first=query();
+  const expected=JSON.stringify(first);
+  first.instances[0].properties.hint.longText.text='mutated';
+  for(let i=0;i<20;i++)assert.equal(JSON.stringify(query()),expected);
+  assert.deepEqual({reads,parses,encodes},{reads:21,parses:1,encodes:1});
+  f.state.view(view(2));assert.equal(query().instances.length,0);
+  assert.ok(f.state.receive(status({view:2,presentation:2})));
+  assert.equal(JSON.parse(query().instances[0].properties.hint.longText.text).viewSequence,2);
+  assert.equal(parses,2);
+  f.setNow(f.now()+45000);
+  assert.equal(query().instances.length,0);
+  assert.equal(get(nav.KEY),null);
+  f.storage.setItem(nav.KEY,JSON.stringify({primary:{watchAppUuid:TIMER,text:'private'}}));
+  assert.equal(query().instances.length,0);
+  assert.equal(get(nav.KEY),null);
+});

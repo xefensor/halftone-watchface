@@ -9,8 +9,8 @@ import tarfile
 
 
 DEPENDENCIES = (
-    ("CORE.json", "pebble-watchface-core", "0.6.0"),
-    ("ACTIVITIES.json", "pebble-activities", "0.4.5"),
+    ("CORE.json", "pebble-watchface-core", "0.6.1-dev.2"),
+    ("ACTIVITIES.json", "pebble-activities", "0.4.6-dev.4"),
 )
 
 # Repository locations are independent of the stable npm/SDK package names.

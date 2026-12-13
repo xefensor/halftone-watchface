@@ -3087,7 +3087,28 @@ function normalizeLanguage(locale) {
 function resolveLanguage(watchLanguage, phoneLanguage) {
   return normalizeLanguage(watchLanguage) || normalizeLanguage(phoneLanguage) || 'en';
 }
+var RAIN_CONFIG = {
+  en:['Rain in the next 3 hours','Show hourly rain chances below the readings when the watchface is idle.'],
+  cs:['Déšť v příštích 3 hodinách','Zobrazí hodinovou pravděpodobnost srážek pod údaji na klidovém ciferníku.'],
+  sk:['Dážď v nasledujúcich 3 hodinách','Zobrazí hodinovú pravdepodobnosť zrážok pod údajmi na ciferníku.'],
+  de:['Regen in den nächsten 3 Stunden','Zeigt die stündliche Regenwahrscheinlichkeit unter den Anzeigen.'],
+  fr:['Pluie dans les 3 prochaines heures','Affiche le risque de pluie par heure sous les complications.'],
+  es:['Lluvia en las próximas 3 horas','Muestra la probabilidad de lluvia por hora bajo las complicaciones.'],
+  it:['Pioggia nelle prossime 3 ore','Mostra la probabilità di pioggia oraria sotto le complicazioni.'],
+  pt:['Chuva nas próximas 3 horas','Mostra a probabilidade horária de chuva abaixo das complicações.'],
+  nl:['Regen in de komende 3 uur','Toont de regenkans per uur onder de complicaties.'],
+  pl:['Deszcz w najbliższych 3 godzinach','Pokazuje godzinowe ryzyko deszczu pod komplikacjami.'],
+  da:['Regn de næste 3 timer','Viser regnchancen pr. time under komplikationerne.'],
+  sv:['Regn de närmaste 3 timmarna','Visar regnrisken per timme under komplikationerna.'],
+  no:['Regn de neste 3 timene','Viser regnsjansen per time under komplikasjonene.'],
+  fi:['Sadetta seuraavan 3 tunnin aikana','Näyttää tuntikohtaisen sateen todennäköisyyden komplikaatioiden alla.'],
+  hu:['Eső a következő 3 órában','Az eső óránkénti valószínűségét mutatja a komplikációk alatt.'],
+  ro:['Ploaie în următoarele 3 ore','Arată șansele orare de ploaie sub complicații.'],
+  tr:['Önümüzdeki 3 saatte yağmur','Saatlik yağmur olasılığını komplikasyonların altında gösterir.']
+};
 function t(key, language, params) {
+  var rainKey=RAIN_CONFIG.en.indexOf(key);
+  if(rainKey>=0)return (RAIN_CONFIG[resolveLanguage(language)]||RAIN_CONFIG.en)[rainKey];
   if(key==='previewOpticalStyle')return SAMPLE_STYLE[resolveLanguage(language)];
   var resolved = Object.prototype.hasOwnProperty.call(MESSAGES.en, key) ? key :
       Object.prototype.hasOwnProperty.call(LITERALS, key) ? LITERALS[key] : null;
@@ -3399,6 +3420,17 @@ Object.keys(ACTIVITY_INTRO).forEach(function(language) {
     LITERALS[ACTIVITY_INTRO.en[key]] = key;
   });
 });
+
+// Distinguish the full Activities section from the priority list and source health.
+var ACTIVITIES_SECTION={
+  en:'Activities',cs:'Aktivity',sk:'Aktivity',de:'Aktivitäten',fr:'Activités',es:'Actividades',
+  it:'Attività',pt:'Atividades',nl:'Activiteiten',pl:'Aktywności',da:'Aktiviteter',sv:'Aktiviteter',
+  no:'Aktiviteter',fi:'Toiminnot',hu:'Tevékenységek',ro:'Activități',tr:'Etkinlikler'
+};
+Object.keys(ACTIVITIES_SECTION).forEach(function(language) {
+  MESSAGES[language].activitiesSection=ACTIVITIES_SECTION[language];
+});
+LITERALS.Activities='activitiesSection';
 
 module.exports = {resolveLanguage:resolveLanguage, translateConfig:translateConfig,
   t:t, settingsStrings:settingsStrings, languages:LANGUAGES.slice()};

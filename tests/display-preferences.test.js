@@ -10,11 +10,15 @@ function rig(initial){
 function selected(extra){return Object.assign({},state.defaults,{[state.preferencesKey]:{order:[],hidden:[]}},extra);}
 function saved(extra){return {'clay-settings':JSON.stringify(selected(extra))};}
 function frame(rig,index){return rig.sent[index===undefined?rig.sent.length-1:index].payload.DISPLAY_PREFERENCES;}
-test('wire validates all seventeen fields and preserves exact legacy RGBs',()=>{
+test('wire validates all eighteen fields and preserves exact legacy RGBs',()=>{
  const choices=selected({BACKGROUND_COLOR:0x123456,NIGHT_ACCENT_COLOR:0xabcdef,TEXT_SIZE:3,APPEARANCE_MODE:0,MANUAL_APPEARANCE:1});
  const v=display.values(choices),bytes=display.encode(v,0xffffffff,0,true),decoded=display.decode(bytes);
- assert.deepEqual(decoded,{values:v,revision:0xffffffff,status:0,hello:true});assert.equal(bytes.length,76);
- for(const [i,n] of [[0,0x1000000],[6,13],[7,2],[9,3],[10,4],[11,3],[12,2],[13,2],[14,2],[15,2],[16,2]]){const invalid=v.slice();invalid[i]=n;assert.equal(display.decode(display.encode(invalid,1)),null);}
+ assert.deepEqual(decoded,{values:v,revision:0xffffffff,status:0,hello:true});assert.equal(bytes.length,80);
+ const legacy=[1,17,...bytes.slice(2,76)];
+ assert.deepEqual(display.decode(legacy),decoded);
+ const date=display.values(selected({DATE_FORMAT:1}));
+ assert.equal(display.decode(display.encode(date,1)).values.at(-1),1);
+ for(const [i,n] of [[0,0x1000000],[6,13],[7,2],[9,3],[10,4],[11,3],[12,2],[13,2],[14,2],[15,2],[16,2],[17,2]]){const invalid=v.slice();invalid[i]=n;assert.equal(display.decode(display.encode(invalid,1)),null);}
  assert.equal(display.decode(bytes.slice(1)),null);assert.equal(display.next(0xffffffff),1);
 });
 test('legacy Quiet Time migrates independently of the stored day and night palettes',()=>{
@@ -71,4 +75,29 @@ test('all supported legacy Quiet Time boolean encodings preserve the selected mo
   const r=rig({'clay-settings':JSON.stringify({NIGHT_PALETTE:value})}),loaded=state.read(r.storage);
   assert.equal(loaded.APPEARANCE_MODE,[true,1,'true','1'].includes(value)?1:2);
  }
+});
+
+test('duplicate successful native receipts do not rewrite durable delivery status',()=>{
+ const r=rig(saved());let writes=0;const setter=r.storage.setItem;
+ r.storage.setItem=(key,value)=>{if(key===display.key)writes++;setter(key,value);};
+ assert.ok(r.controller.reconcile(true));
+ const receipt=frame(r);
+ assert.ok(r.controller.receive(receipt));
+ const afterFirst=writes;
+ for(let i=0;i<20;i++)assert.ok(r.controller.receive(receipt));
+ assert.equal(writes,afterFirst);
+ const rejected=receipt.slice();rejected[2]=1;
+ assert.equal(r.controller.receive(rejected),false);
+ assert.equal(r.controller.status().delivery.applied,false);
+ assert.ok(r.controller.receive(receipt));
+ assert.equal(r.controller.status().delivery.applied,true);
+ assert.equal(writes,afterFirst+2,'a genuine failure and its later success must both persist');
+});
+test('initial display delivery reuses reconciled settings, but a delayed retry rereads shared storage',()=>{
+ const r=rig(saved());let settingsReads=0;const getter=r.storage.getItem;
+ r.storage.getItem=key=>{if(key==='clay-settings')settingsReads++;return getter(key);};
+ assert.ok(r.controller.reconcile(true));assert.equal(r.sent.length,1);assert.equal(settingsReads,2);
+ r.sent[0].failure();r.run();
+ assert.equal(settingsReads,3);assert.equal(r.sent.length,2);
+ assert.deepEqual(frame(r,0),frame(r,1));
 });

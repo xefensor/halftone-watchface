@@ -59,3 +59,22 @@ test('Round 2 previews contain all native states and keep artwork within the phy
   }
   assert.match(round.source.nativePayloadSha256['gabbro/pebble-app.bin'],/^[a-f0-9]{64}$/);
 });
+
+test('the startup examples use verified current idle images without altering the historical gallery',()=>{
+  const all=require('../src/pkjs/settings-preview-all');
+  for(const [active,historical,width,height] of [
+    [all,preview,200,228],[all.round,require('../src/pkjs/settings-preview-round'),260,260]
+  ]){
+    assert.match(active.currentIdle.pbwSha256,/^[a-f0-9]{64}$/);
+    for(const digest of Object.values(active.currentIdle.nativePayloadSha256))assert.match(digest,/^[a-f0-9]{64}$/);
+    assert.deepEqual(Object.keys(active.frames),Object.keys(historical.frames));
+    for(const [name,frame] of Object.entries(active.frames)){
+      if(!name.startsWith('idle-')){assert.equal(frame,historical.frames[name],name);continue;}
+      assert.notEqual(frame.sha256,historical.frames[name].sha256,name);
+      const png=Buffer.from(frame.src.split(',')[1],'base64');
+      assert.equal(png.readUInt32BE(16),width,name);assert.equal(png.readUInt32BE(20),height,name);
+      assert.equal(crypto.createHash('sha256').update(png).digest('hex'),frame.sha256,name);
+      assert.deepEqual(frame.preserve,[],name);
+    }
+  }
+});

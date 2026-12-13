@@ -20,7 +20,7 @@ fontTools 4.61.1 and skia-pathops 0.9.2; ordinary builds use committed geometry.
 npm ci --ignore-scripts
 npm test
 npm run build
-npm run check:artifact
+npm run check:artifact -- --historical-examples
 npm run check:config
 ```
 

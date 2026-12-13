@@ -5,7 +5,10 @@ var selection=library.selection,wire=library.wire;
 var TIMER='50e9ef12-a5ab-4369-a3b5-3447bfba5151';
 var MUSIC_SOURCE='00000000-0000-0000-0001-000000000003';
 var MUSIC_APP='1f03293d-47af-4f28-b960-f2b02a6dd757';
+// These fallback pixels depend only on the built-in symbol, never the source.
+var symbolBitmaps=Object.create(null);
 function symbolBitmap(kind){
+  if(symbolBitmaps[kind])return symbolBitmaps[kind];
   var pixels=[],size=40;
   for(var i=0;i<800;i++)pixels.push(0);
   function dot(x,y){x=Math.round(x);y=Math.round(y);if(x<0||x>=40||y<0||y>=40)return;var at=y*20+(x>>1);pixels[at]|=x&1?1:16;}
@@ -28,7 +31,7 @@ function symbolBitmap(kind){
   }
   else if(kind===9){line(20,5,20,29,1);line(9,20,20,30,1);line(31,20,20,30,1);line(7,35,33,35,1);}
   else if(kind===10){rect(6,9,34,34);line(20,9,20,21,1);line(6,14,34,14,1);}
-  return {width:size,height:size,palette:[0,192],pixels:pixels};
+  return symbolBitmaps[kind]={width:size,height:size,palette:[0,192],pixels:pixels};
 }
 function media(card){return card.type==='media'||card.kind==='music'||card.presentation===2;}
 function project(input){
@@ -49,6 +52,7 @@ function project(input){
   // predictions. Other saved/uncertain sources need a provenance-aware host.
   if(card.unconfirmed&&card.provider!==TIMER)return null;
   if(!card.image&&[2,4,5,7,8,9,10].indexOf(card.identitySymbol)>=0){
+    // normalize copies palette/pixels; the caller never receives the template.
     card.image=symbolBitmap(card.identitySymbol);card=library.summaryView.normalize(card);
     if(!card)return null;
   }
@@ -69,12 +73,14 @@ function select(cards,prefs,extraMusic,extraNotifications){
     var notificationDuplicate=all.some(function(card){return card.selectionKey==='builtin:notifications';});
     if(!notificationDuplicate&&selection.normalizePreferences(prefs).hidden.indexOf(extraNotifications.provider)<0)all.push(extraNotifications);
   }
-  all=all.map(function(card,index){return {card:card,index:index};}).sort(function(a,b){
-    // This is only the stable default. The shared selector applies explicit
-    // Halftone priorities afterwards, so Notifications can take either role.
-    function rank(card){return card.selectionKey==='builtin:notifications'?0:media(card)?2:1;}
-    return rank(a.card)-rank(b.card)||a.index-b.index;
-  }).map(function(entry){return entry.card;});
-  return selection.select(all.map(project).filter(Boolean),prefs);
+  // The stable default has only three ranks. Partition once; the shared
+  // selector still owns explicit priority, visibility and countdown order.
+  var notice=[],standard=[],playing=[];
+  all.forEach(function(card){
+    if(!card)return;
+    var bucket=card.selectionKey==='builtin:notifications'?notice:media(card)?playing:standard;
+    bucket.push(card);
+  });
+  return selection.select(notice.concat(standard,playing).map(project).filter(Boolean),prefs);
 }
 module.exports={project:project,select:select};

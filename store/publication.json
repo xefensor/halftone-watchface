@@ -1,11 +1,10 @@
 {
   "schemaVersion": 1,
   "publication_status": "published",
-  "version": "1.10.3",
+  "version": "1.10.4",
   "uuid": "d4dd5046-53be-4624-99e8-46e0b377fe66",
   "store_url": "https://apps.repebble.com/48d7f4eab704414c8bc1fa7e",
-  "github_release_url": "https://github.com/xefensor/halftone-watchface/releases/tag/v1.10.3",
-  "pbw_url": "https://github.com/xefensor/halftone-watchface/releases/download/v1.10.3/Halftone-1.10.3.pbw",
-  "pbw_sha256": "199fdad4a20a885f66216075ed07bd336b86fe50c574413f8a5f89a3fc086a9d",
-  "verified_on": "2026-11-15"
+  "pbw_url": "https://appstore-api.repebble.com/api/assets/pbw/48d7f4eab704414c8bc1fa7e/1.10.4/caed1f25-eb1b-4a64-adaa-06d8ae08efb7.pbw",
+  "pbw_sha256": "68acb15b31369fd716bfe14353169b9badda6eb380b65a987e574be9c8a93db5",
+  "verified_on": "2026-12-13"
 }

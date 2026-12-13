@@ -1,11 +1,20 @@
 #!/usr/bin/env python3
 """Validate Halftone's disposable PBW, pinned inputs and native font geometry."""
 from pathlib import Path
-import hashlib,json,re,struct,zipfile
+import argparse,hashlib,json,re,struct,zipfile
 from repo_workflow import candidate,check_build
 from pinned_dependencies import DEPENDENCIES,verify_dependency
 from check_body_fonts import audit_body_fonts
+from historical_preview import audit_historical_examples,audit_historical_preview
 root=Path(__file__).resolve().parents[1]
+parser=argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--historical-examples',action='store_true',
+                    help='Audit historical preview provenance, not renderer identity to past releases')
+args=parser.parse_args()
+def audit_preview(platform,binary,resources):
+    if args.historical_examples:
+        return audit_historical_examples(root,platform,resources)
+    return audit_historical_preview(root,platform,binary,resources)
 def sha(data):return hashlib.sha256(data).hexdigest()
 def require(ok,message):
     if not ok:raise ValueError(message)
@@ -39,9 +48,7 @@ with zipfile.ZipFile(pbw) as built,zipfile.ZipFile(root/'build'/(root.name+'.pbw
     packed=b''.join(struct.pack('<IHHHhhhh2x',ord(char) if char else int(code,16),*map(int,values.split(','))) for char,code,values in rows)
     require(binary.count(packed)==1,'Linked Fira metrics differ')
     require('licenses/OFL-FiraSans.txt' in built.namelist(),'Fira licence missing')
-    preview=json.loads((root/'src/pkjs/settings-preview.js').read_text().split('module.exports = ',1)[1].strip().removesuffix(';'))
-    from historical_preview import audit_historical_preview
-    preview_report=audit_historical_preview(root,'emery',binary,built.read('emery/app_resources.pbpack'))
+    preview_report=audit_preview('emery',binary,built.read('emery/app_resources.pbpack'))
     body_fonts=audit_body_fonts(root,built.read('emery/app_resources.pbpack'),binary)
     report={'bodyFonts':body_fonts,'pbw':str(pbw),'sha256':sha(pbw.read_bytes()),'nativeBytes':len(binary),'nativePayloadsUnchanged':True,'firaGeometryMatches':True,'historicalPreview':preview_report,'checks':'source fingerprints, package identity, keys, permissions, navigation, settings, native payloads, linked Fira tables'}
 output=root/'build/qa/artifact.json';output.parent.mkdir(parents=True,exist_ok=True);output.write_text(json.dumps(report,indent=2)+'\n')
@@ -54,8 +61,6 @@ print(audit_assets(root,pbw))
 
 # Round previews have independent source identity; Emery pixels cannot stand in
 # for Gabbro even when both targets share the same application version.
-round_preview=json.loads((root/'src/pkjs/settings-preview-round.js').read_text().split('module.exports = ',1)[1].strip().removesuffix(';'))
-from historical_preview import audit_historical_preview
 with zipfile.ZipFile(pbw) as round_built:
-    round_report=audit_historical_preview(root,'gabbro',round_built.read('gabbro/pebble-app.bin'),round_built.read('gabbro/app_resources.pbpack'))
+    round_report=audit_preview('gabbro',round_built.read('gabbro/pebble-app.bin'),round_built.read('gabbro/app_resources.pbpack'))
 print(json.dumps({'historicalRoundPreview':round_report},indent=2))

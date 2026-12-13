@@ -23,13 +23,16 @@ bool display_set(DisplayPreferences *v,unsigned field,uint32_t selected){
  v->value[field]=selected;return true;
 }
 void display_encode(const DisplayPreferences *v,uint8_t status,uint8_t flags,uint8_t bytes[DISPLAY_BYTES]){
- bytes[0]=1;bytes[1]=DISPLAY_FIELDS;bytes[2]=status;bytes[3]=flags;put32(bytes+4,v->revision);
+ bytes[0]=2;bytes[1]=DISPLAY_FIELDS;bytes[2]=status;bytes[3]=flags;put32(bytes+4,v->revision);
  for(unsigned i=0;i<DISPLAY_FIELDS;++i)put32(bytes+8+i*4,v->value[i]);
 }
 bool display_decode(const uint8_t *bytes,size_t size,DisplayPreferences *v,uint8_t *status,uint8_t *flags){
- if(!bytes||size!=DISPLAY_BYTES||bytes[0]!=1||bytes[1]!=DISPLAY_FIELDS||bytes[2]>1||bytes[3]>1)return false;
- DisplayPreferences result;result.revision=get32(bytes+4);
- for(unsigned i=0;i<DISPLAY_FIELDS;++i)result.value[i]=get32(bytes+8+i*4);
+ if(!bytes)return false;
+ const bool legacy=size==DISPLAY_LEGACY_BYTES&&bytes[0]==1&&bytes[1]==DISPLAY_LEGACY_FIELDS;
+ const bool current=size==DISPLAY_BYTES&&bytes[0]==2&&bytes[1]==DISPLAY_FIELDS;
+ if((!legacy&&!current)||bytes[2]>1||bytes[3]>1)return false;
+ DisplayPreferences result={.revision=get32(bytes+4)};
+ for(unsigned i=0;i<bytes[1];++i)result.value[i]=get32(bytes+8+i*4);
  if(!display_valid(&result))return false;
  *v=result;if(status)*status=bytes[2];if(flags)*flags=bytes[3];return true;
 }
@@ -45,7 +48,9 @@ void display_load(DisplayPreferences *v){
  if(!persist_exists(72)&&persist_exists(7))v->value[6]=persist_read_bool(7)?12:24;
  if(persist_read_bool(74))v->value[11]=DISPLAY_QUIET;
  uint8_t bytes[DISPLAY_BYTES],status,flags;DisplayPreferences stored;
- if(persist_get_size(DISPLAY_STORAGE_KEY)==DISPLAY_BYTES&&persist_read_data(DISPLAY_STORAGE_KEY,bytes,sizeof(bytes))==DISPLAY_BYTES&&display_decode(bytes,sizeof(bytes),&stored,&status,&flags)&&!status&&!flags)*v=stored;
+ const int size=persist_get_size(DISPLAY_STORAGE_KEY);
+ if((size==DISPLAY_LEGACY_BYTES||size==DISPLAY_BYTES)&&persist_read_data(DISPLAY_STORAGE_KEY,bytes,sizeof(bytes))==size&&
+    display_decode(bytes,(size_t)size,&stored,&status,&flags)&&!status&&!flags)*v=stored;
 }
 bool display_save(const DisplayPreferences *v){
  if(!display_valid(v))return false;

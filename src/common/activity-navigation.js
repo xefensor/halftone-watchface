@@ -11,26 +11,54 @@ function uuid(value){return typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[
 function keys(value,allowed){return object(value)&&Object.keys(value).every(function(key){return allowed.indexOf(key)>=0;});}
 function destination(value){return value===null?null:keys(value,['watchAppUuid'])&&uuid(value.watchAppUuid)?{watchAppUuid:value.watchAppUuid}:undefined;}
 function remove(storage){try{if(typeof storage.removeItem==='function')storage.removeItem(KEY);else storage.setItem(KEY,'');}catch(ignored){}}
-function read(storage,now){
-  var hint,text;
-  try{text=storage.getItem(KEY);if(text===null||text===undefined)return null;if(typeof text!=='string'||!text||text.length>512){remove(storage);return null;}hint=JSON.parse(text);}catch(ignored){remove(storage);return null;}
+function decode(text){
+  if(typeof text!=='string'||!text||text.length>512)return null;
+  var hint=JSON.parse(text);
   var primary=object(hint)?destination(hint.primary):undefined;
   var secondary=object(hint)?destination(hint.secondary):undefined;
   if(!keys(hint,['schema','watchfaceUuid','nativeSession','viewSequence','presentationSequence','presentedAtMs','expiresAtMs','primary','secondary'])||
       hint.schema!==1||hint.watchfaceUuid!==UUID||!integer(hint.nativeSession,2,MAX)||
       !integer(hint.viewSequence,1,MAX)||!integer(hint.presentationSequence,1,MAX)||
       !integer(hint.presentedAtMs,1,9007199254740991)||!integer(hint.expiresAtMs,1,9007199254740991)||
-      hint.presentedAtMs>now||hint.expiresAtMs<=now||hint.expiresAtMs<=hint.presentedAtMs||
-      hint.expiresAtMs-hint.presentedAtMs>LEASE||primary===undefined||secondary===undefined||(!primary&&!secondary)){
-    remove(storage);return null;
-  }
+      hint.expiresAtMs<=hint.presentedAtMs||hint.expiresAtMs-hint.presentedAtMs>LEASE||
+      primary===undefined||secondary===undefined||(!primary&&!secondary))return null;
   return {schema:1,watchfaceUuid:UUID,nativeSession:hint.nativeSession,
     viewSequence:hint.viewSequence,presentationSequence:hint.presentationSequence,
     presentedAtMs:hint.presentedAtMs,expiresAtMs:hint.expiresAtMs,primary:primary,secondary:secondary};
 }
+function live(hint,now){return hint&&hint.presentedAtMs<=now&&hint.expiresAtMs>now;}
+function read(storage,now){
+  try{
+    var text=storage.getItem(KEY);if(text===null||text===undefined)return null;
+    var hint=decode(text);if(live(hint,now))return hint;
+  }catch(ignored){}
+  remove(storage);return null;
+}
+function response(now,expiry,text){
+  return {validUntilMs:text?expiry:now+30000,instances:text?[{instanceId:'current',properties:{hint:{longText:{text:text}}}}]:[]};
+}
+function createSource(storage){
+  // Keep only the canonical routing hint (app UUIDs and lease metadata) in
+  // the source process. Read shared storage and enforce the lease every time.
+  var previous=null,hint=null,canonical=null;
+  return function(now){
+    try{
+      var text=storage.getItem(KEY);
+      if(text===null||text===undefined){previous=hint=canonical=null;return response(now);}
+      if(text!==previous){
+        hint=decode(text);
+        canonical=hint?JSON.stringify(hint):null;
+        previous=text;
+      }
+      if(live(hint,now))return response(now,hint.expiresAtMs,canonical);
+    }catch(ignored){}
+    previous=hint=canonical=null;
+    remove(storage);return response(now);
+  };
+}
 function source(storage,now){
   var hint=read(storage,now);
-  return {validUntilMs:hint?hint.expiresAtMs:now+30000,instances:hint?[{instanceId:'current',properties:{hint:{longText:{text:JSON.stringify(hint)}}}}]:[]};
+  return hint?response(now,hint.expiresAtMs,JSON.stringify(hint)):response(now);
 }
 function create(options){
   var storage=options.storage,now=options.now||Date.now;
@@ -69,4 +97,4 @@ function create(options){
   }
   return {view:view,receive:receive,clear:function(){mapping=null;remove(storage);}};
 }
-module.exports={KEY:KEY,UUID:UUID,LEASE:LEASE,create:create,read:read,source:source};
+module.exports={KEY:KEY,UUID:UUID,LEASE:LEASE,create:create,read:read,source:source,createSource:createSource};

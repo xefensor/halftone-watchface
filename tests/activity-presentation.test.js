@@ -1,6 +1,8 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {test}=require('node:test');
+const {readFileSync}=require('node:fs');
+const vm=require('node:vm');
 const library=require('pebble-activities');
 const presentation=require('../src/pkjs/activity-presentation');
 const T='50e9ef12-a5ab-4369-a3b5-3447bfba5151',P='c9e7cb18-eaf7-4b30-9b09-9a8fae187801',N=1700000000;
@@ -144,4 +146,44 @@ test('notification adapter duplicates and provider hiding cannot create extra vi
   const notice=notification('Message');
   assert.equal(presentation.select([notice],{},null,notice).length,1);
   assert.deepEqual(presentation.select([],{hidden:[notice.provider]},null,notice),[]);
+});
+
+test('built-in symbol rasters are reused without sharing caller-mutable pixels',()=>{
+  const sourceCode=readFileSync(require.resolve('../src/pkjs/activity-presentation'),'utf8');
+  const scope={module:{exports:{}},require:()=>library,rounds:0};
+  vm.createContext(scope);
+  vm.runInContext('const round=Math.round;Math.round=function(x){rounds++;return round(x);};',scope);
+  vm.runInContext(sourceCode,scope);
+  const app=scope.module.exports;
+  for(const icon of ['stopwatch','message','call','workout','recording','download','delivery']){
+    const input={...source({id:'icon',type:'standard',icon,headline:{type:'text',text:'Value'}}),type:'standard'};
+    const counts=scope.rounds, first=app.project(input), pristine=json(first.image);
+    assert.ok(scope.rounds>counts,'first projection rasterizes '+icon);
+    first.image.pixels.fill(0);first.image.palette.fill(255);
+    const once=scope.rounds;
+    for(let i=0;i<10;i++)assert.deepEqual(json(app.project(input).image),pristine);
+    assert.equal(scope.rounds,once,'warm projections do not rasterize '+icon);
+  }
+});
+
+test('default grouping uses no local sort and preserves stable order within each rank',()=>{
+  const sourceCode=readFileSync(require.resolve('../src/pkjs/activity-presentation'),'utf8');
+  // Keep the shared selector's own arrays in this realm so the VM count
+  // isolates sorts performed by the app's preprocessing.
+  const scopedLibrary={...library,selection:{...library.selection,
+    select:(cards,prefs)=>library.selection.select(Array.from(cards),prefs)}};
+  const scope={module:{exports:{}},require:()=>scopedLibrary,sortCalls:0};
+  vm.createContext(scope);
+  vm.runInContext('const sort=Array.prototype.sort;Array.prototype.sort=function(fn){sortCalls++;return sort.call(this,fn);};',scope);
+  vm.runInContext(sourceCode,scope);
+  const makeMusic=id=>card({id,kind:'music',main:{type:'text',label:'Track',text:'Song'},support:null});
+  const first=card({id:'z',kind:'custom',main:{type:'text',label:'Task',text:'First'}}),
+    second=card({id:'a',kind:'custom',main:{type:'text',label:'Task',text:'Second'}}),
+    shuffled=vm.runInContext('[]',scope);
+  shuffled.push(makeMusic('music-first'),first,makeMusic('music-second'),second);
+  const app=scope.module.exports;
+  assert.deepEqual(Array.from(app.select(shuffled,{}),c=>c.id),['z','a']);
+  assert.deepEqual(Array.from(app.select([null],{})),[]);
+  assert.deepEqual(Array.from(app.select(shuffled,{},null,notification('Message')),c=>c.id),['notice','z']);
+  assert.equal(scope.sortCalls,0,'shared policy still sorts, the app-side pre-sort is gone');
 });
